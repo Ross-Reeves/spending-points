@@ -1,0 +1,5 @@
+# Personal files: never upload these
+my-settings.json
+*backup*.json
+*.csv
+*.pdf
