@@ -87,11 +87,31 @@ export function toast(message, action, run) {
 /* ---------- files ---------- */
 export const pickFile = accept => new Promise(done => {
   const i = document.createElement('input');
-  i.type = 'file'; i.accept = accept; i.hidden = true;
+  i.type = 'file'; if (accept) i.accept = accept; i.hidden = true;
   i.onchange = () => { done(i.files[0] || null); i.remove(); };
   i.oncancel = () => { done(null); i.remove(); };
   document.body.append(i); i.click();
 });
+
+// Choose a file, or paste its text. use(text, sheet) throws an Error to show a message.
+export function importSheet({ title, hint, placeholder, read, use }) {
+  const run = async (sh, get) => {
+    sh.error = '';
+    try { await use(await get(), sh); } catch (e) { sh.fail(e.message || "That couldn't be read. Try pasting the text instead."); }
+  };
+  openSheet({
+    title, draft: { text: '' },
+    body: (d, sh) => `<p class="hint" style="margin-top:0">${esc(hint)}</p>${sh.error ? `<p class="err" role="alert">${esc(sh.error)}</p>` : ''}
+      <button class="btn" data-act="choose">Choose a file</button>
+      <div class="section"><h3>Or paste the text</h3></div>
+      <textarea style="background:var(--card);min-height:120px;margin-bottom:12px" data-bind="text" aria-label="Paste text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="${esc(placeholder)}">${esc(d.text)}</textarea>
+      <button class="btn quiet" data-act="paste">Use pasted text</button>`,
+    acts: {
+      choose: async (_, sh) => { const f = await pickFile(); if (f) await run(sh, () => read(f)); },
+      paste: (_, sh) => run(sh, () => { if (!sh.draft.text.trim()) throw new Error('Paste the text into the box first.'); return sh.draft.text; }),
+    },
+  });
+}
 
 export async function shareFiles(files, title) {
   const list = files.map(f => new File([f.text], f.name, { type: f.type }));

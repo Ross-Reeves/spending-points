@@ -76,13 +76,18 @@ const arrays = ['cards', 'programs', 'quarters', 'budgets', 'limitChanges', 'rul
 
 export function readAppFile(text) {
   let data;
-  try { data = JSON.parse(text); } catch { throw new Error("That file isn't a Spending & Points file."); }
+  const clean = String(text).replace(/^\uFEFF/, '').trim();
+  try { data = JSON.parse(clean); } catch {
+    // Mail and notes apps can swap in curly quotes and odd spaces.
+    try { data = JSON.parse(clean.replace(/[\u201C\u201D]/g, '"').replace(/\u00A0/g, ' ')); }
+    catch { throw new Error(clean.startsWith('{') ? "Part of that file is missing or changed. Copy or save the whole file again." : "That isn't a Spending & Points settings or backup file."); }
+  }
   if (data?.kind === 'spending-points-backup' && data.state) {
     for (const k of arrays) if (data.state[k] !== undefined && !Array.isArray(data.state[k])) throw new Error('That backup looks damaged.');
     return { kind: 'backup', state: { ...freshState(), ...data.state }, saved: data.saved };
   }
   if (data?.kind === 'spending-points-settings') return { kind: 'settings', data };
-  throw new Error("That file isn't a Spending & Points file.");
+  throw new Error("That isn't a Spending & Points settings or backup file.");
 }
 
 // Replaces setup only. Purchases and goals stay.

@@ -26,4 +26,4 @@ Personal setup goes in `my-settings.json`, which `.gitignore` keeps out of this 
 ## Later
 
 - AI answers for "I want to buy…": `setAiHelper` in `js/engine.js`. Return the same shape as `ask()` plus `ai: true`. Keep the API key on a server, never in this code.
-- PDF statements: add a reader to `READERS` in `js/importer.js`.
+- PDF statements: see the hook at the end of `js/importer.js`.

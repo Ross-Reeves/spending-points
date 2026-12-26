@@ -170,6 +170,16 @@ describe('Exports and backup', () => {
   test('Settings file keeps purchases', () => { const c = structuredClone(s); X.applySettings(c, { budgets: [{ id: 'eat', name: 'Eating out', limit: 100 }] }); return is([c.purchases.length, E.limitIn(c.budgets[0], '2026-12'), c.budgets.some(b => b.id === 'home')], [2, 100, true]); });
 });
 
+const asks = async (name, fn) => { try { const d = await fn(); results.push({ group: 'Picking and pasting files', name, ok: true, detail: d }); } catch (e) { results.push({ group: 'Picking and pasting files', name, ok: false, detail: e.message }); } };
+const refusal = async parts => { try { await I.readTextFile(new File(parts, 'x')); } catch (e) { return e.message; } return 'accepted'; };
+await asks('A CSV is read whatever its name or type', async () => is(I.readBankCsv(await I.readTextFile(new File([CHASE], 'activity', { type: 'application/octet-stream' }))).lines.length, 5));
+await asks('A UTF-16 CSV is read', async () => is(I.readBankCsv(await I.readTextFile(new File([new Uint8Array([255, 254]), new Uint8Array(Uint16Array.from(CHASE, c => c.charCodeAt(0)).buffer)], 'x'))).lines.length, 5));
+await asks('PDF, Excel, photo and empty files get a clear message', async () => is([/PDF/.test(await refusal(['%PDF-1.7'])), /Excel/.test(await refusal(['PK\x03\x04'])), /isn't text/.test(await refusal([new Uint8Array([255, 216, 0, 1])])), /empty/.test(await refusal([]))], [true, true, true, true]));
+await asks("A file the phone can't open gets a clear message", async () => { try { await I.readTextFile({ arrayBuffer: () => Promise.reject(new Error('x')) }); } catch (e) { return is(/iCloud/.test(e.message), true); } throw new Error('It was accepted'); });
+await asks('Pasted columns with tabs work', () => is(I.readBankCsv('Transaction Date\tPost Date\tDescription\tCategory\tType\tAmount\n12/11/2026\t12/12/2026\tCAFE, RIO\tFood\tSale\t-14.52').lines[0].amount, -14.52));
+await asks('Pasted settings with curly quotes work', () => is(X.readAppFile('\u201Ckind\u201D'.replace(/^/, '{') + ':\u201Cspending-points-settings\u201D}').kind, 'settings'));
+await asks('Cut-off settings text is explained', () => { try { X.readAppFile('{"kind": "spending'); } catch (e) { return is(/missing/.test(e.message), true); } throw new Error('It was accepted'); });
+
 /* ---------- show results ---------- */
 const failed = results.filter(r => !r.ok).length;
 document.title = failed ? `${failed} failed` : `${results.length} passed`;

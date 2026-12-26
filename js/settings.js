@@ -1,7 +1,8 @@
 import * as E from './engine.js';
 import { app, actions } from './core.js';
-import { esc, num, usd, chev, openSheet, toast, pickFile, shareFiles, confirmSheet } from './ui.js';
+import { esc, num, usd, chev, openSheet, toast, importSheet, shareFiles, confirmSheet } from './ui.js';
 import { monthlySummary, businessCsv, backupJson, readAppFile, applySettings, monthName } from './exporter.js';
+import { readTextFile } from './importer.js';
 import { plastic, typeOptions, budgetOptions } from './app.js';
 
 const S = () => app.state;
@@ -187,11 +188,14 @@ actions.backup = async () => {
   const ok = await shareFiles([{ name: `spending-points-backup-${E.today()}.json`, text: backupJson(S()), type: 'application/json' }], 'Spending & Points backup');
   if (ok) { S().lastBackup = E.today(); app.commit(); }
 };
-actions.importFile = async () => {
-  const f = await pickFile('.json,application/json'); if (!f) return;
-  let file;
-  try { file = readAppFile(await f.text()); } catch (e) { toast(e.message); return; }
-  const n = S().purchases.length;
+actions.importFile = () => importSheet({
+  title: 'Import settings or a backup',
+  hint: 'Pick my-settings.json or a backup you saved.',
+  placeholder: 'Open the file, select all, copy, then paste here.',
+  read: readTextFile, use: loadAppFile,
+});
+async function loadAppFile(text, sheet) {
+  const file = readAppFile(text), n = S().purchases.length;
   if (file.kind === 'backup') {
     const inside = file.state.purchases.length;
     if (!await confirmSheet('Restore this backup?', `It has ${inside} purchases, saved ${String(file.saved || '').slice(0, 10)}. It replaces everything in the app now (${n} purchases).`, 'Restore backup')) return;
@@ -201,5 +205,5 @@ actions.importFile = async () => {
     if (used && !await confirmSheet('Load these settings?', 'Your cards, limits and store list will be replaced. Your purchases and goals stay.', 'Load settings')) return;
     applySettings(S(), file.data);
   }
-  await app.commit(); toast(file.kind === 'backup' ? 'Backup restored' : 'Settings loaded');
-};
+  sheet.close(); await app.commit(); toast(file.kind === 'backup' ? 'Backup restored' : 'Settings loaded');
+}

@@ -5,6 +5,8 @@ import { norm, cents, dayGap, findStore, budgetFor, typeOf, pad, uid } from './e
 export function parseCsv(text) {
   const rows = []; let row = [], cell = '', quoted = false;
   text = text.replace(/^\uFEFF/, '');
+  // Text copied out of a spreadsheet has tabs between columns instead of commas.
+  const top = text.split(/\r?\n/, 6).join('\n'), comma = top.split('\t').length > top.split(',').length ? '\t' : ',';
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
     if (quoted) {
@@ -12,7 +14,7 @@ export function parseCsv(text) {
       else if (c === '"') quoted = false;
       else cell += c;
     } else if (c === '"') quoted = true;
-    else if (c === ',') { row.push(cell); cell = ''; }
+    else if (c === comma) { row.push(cell); cell = ''; }
     else if (c === '\n' || c === '\r') {
       if (c === '\r' && text[i + 1] === '\n') i++;
       row.push(cell); rows.push(row); row = []; cell = '';
@@ -187,9 +189,20 @@ export function learnStore(state, purchase) {
 }
 export const typeName = id => typeOf(id).name;
 
-// PHASE 2 HOOK: add { match: /\.pdf$/i, read: async file => readBankCsv-style result }.
-export const READERS = [{ match: /\.(csv|txt)$/i, read: async file => readBankCsv(await file.text()) }];
-export async function readBankFile(file) {
-  const reader = READERS.find(r => r.match.test(file.name)) || (/csv|text/.test(file.type) ? READERS[0] : null);
-  return reader ? reader.read(file) : null;
+// iPhones gray out files when a file filter is set, so any file can be picked
+// and is checked here instead. Errors are written for the person to read.
+export async function readTextFile(file) {
+  let bytes;
+  try { bytes = new Uint8Array(await file.arrayBuffer()); }
+  catch { throw new Error("Your phone couldn't open that file. If it's in iCloud, open it once in the Files app so it downloads, then try again. You can also paste the text below."); }
+  if (!bytes.length) throw new Error('That file is empty.');
+  const start = String.fromCharCode(...bytes.slice(0, 4));
+  if (start === '%PDF') throw new Error("That's a PDF, which can't be read yet. Pick a CSV for purchases, or a .json file for settings.");
+  if (start.startsWith('PK') || start === '\xD0\xCF\x11\xE0') throw new Error("That's an Excel, Numbers or zip file. Pick a CSV for purchases, or a .json file for settings.");
+  const wide = start.startsWith('\xFF\xFE') ? 'utf-16le' : start.startsWith('\xFE\xFF') ? 'utf-16be' : null;
+  if (!wide && bytes.slice(0, 2000).includes(0)) throw new Error("That file isn't text, so it can't be read. Pick a different file.");
+  return new TextDecoder(wide || 'utf-8').decode(bytes);
 }
+
+// PHASE 2 HOOK: for PDF statements, read the PDF before readTextFile refuses it
+// and return the same shape as readBankCsv.

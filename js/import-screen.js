@@ -1,25 +1,25 @@
 import * as E from './engine.js';
-import { readBankFile, planImport, applyImport } from './importer.js';
+import { readTextFile, readBankCsv, planImport, applyImport } from './importer.js';
 import { app, actions } from './core.js';
-import { esc, usd, openSheet, toast, pickFile } from './ui.js';
+import { esc, usd, openSheet, toast, importSheet } from './ui.js';
 import { plastic } from './app.js';
 
 const S = () => app.state;
 const short = d => E.toDate(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 const line = r => `<span class="grow">${esc(r.merchant)}<br><span class="small soft">${short(r.date)}</span></span><span class="num">$${r.amount.toFixed(2)}</span>`;
 
-actions.importBank = async () => {
-  const f = await pickFile('.csv,.txt,text/csv,text/plain,text/comma-separated-values'); if (!f) return;
-  let file = null;
-  try { file = await readBankFile(f); } catch { /* handled below */ }
-  if (!file || !file.lines.length) {
-    const pdf = /\.pdf$/i.test(f.name);
-    openSheet({ title: "Can't read that file", body: () => `<p class="card">${pdf ? "PDF statements aren't supported yet. " : ''}Download your activity from your bank as a CSV file, then try again. The file needs a date, a description and an amount for each purchase.</p>` });
-    return;
-  }
-  preview(file);
-};
-
+actions.importBank = () => importSheet({
+  title: 'Import from a bank',
+  hint: 'Pick the CSV file you downloaded from your bank.',
+  placeholder: 'Open the CSV, select all, copy, then paste here. Include the top row with the column names.',
+  read: readTextFile,
+  use: (text, sh) => {
+    const file = readBankCsv(text);
+    if (!file) throw new Error("No purchases found. It needs a top row with column names, including a date, a description and an amount.");
+    if (!file.lines.length) throw new Error('The columns look right, but there are no purchases under them.');
+    sh.close(); preview(file);
+  },
+});
 function preview(file) {
   // Only cards that fit this bank. With just one, it's chosen for you.
   const fits = S().cards.filter(c => (file.bank === 'chase' ? c.csv === 'chase' : c.csv !== 'chase'));
