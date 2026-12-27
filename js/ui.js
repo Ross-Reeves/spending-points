@@ -1,4 +1,5 @@
 // Small shared pieces: icons, rings, sheets, toasts.
+import { later } from './core.js';
 export const esc = t => String(t ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const num = v => { const n = parseFloat(String(v ?? '').replace(/[^0-9.]/g, '')); return Number.isFinite(n) ? Math.round(n * 100) / 100 : null; };
 export const usd = n => (n < 0 ? '-$' : '$') + Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 });
@@ -41,7 +42,7 @@ export function openSheet({ title, body, draft = {}, save, saveLabel = 'Save', c
     close() {
       const i = sheets.indexOf(s); if (i < 0) return;
       sheets.splice(i, 1); el.classList.add('closing'); s.onClose?.();
-      setTimeout(() => { el.close(); el.remove(); }, matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 170);
+      later(() => { el.close(); el.remove(); }, matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 170);
     },
     save: () => save?.(draft, s),
   };
@@ -81,7 +82,7 @@ export function toast(message, action, run) {
   t.innerHTML = `<span>${esc(message)}</span>${action ? `<button>${esc(action)}</button>` : ''}`;
   t.querySelector('button')?.addEventListener('click', () => { t.remove(); run(); });
   (topSheet()?.el || document.body).append(t);
-  setTimeout(() => t.remove(), action ? 6000 : 3000);
+  later(() => t.remove(), action ? 6000 : 3000);
 }
 
 /* ---------- files ---------- */
@@ -122,7 +123,7 @@ export async function shareFiles(files, title) {
   for (const f of list) {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(f); a.download = f.name; document.body.append(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+    later(() => URL.revokeObjectURL(a.href), 30000);
   }
   return true;
 }

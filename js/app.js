@@ -3,9 +3,9 @@ import { STORE_TYPES, TYPE_FOR } from './data.js';
 import * as E from './engine.js';
 import { learnStore } from './importer.js';
 import { money, monthName } from './exporter.js';
-import { nearby } from './near.js';
+import { nearby, FRESH } from './near.js';
 import { esc, num, usd, icons, chev, ring, openSheet, topSheet, sheets, toast } from './ui.js';
-import { app, actions } from './core.js';
+import { app, actions, later } from './core.js';
 import { goalsView, dragGoals } from './goals.js';
 import './settings.js';
 import './import-screen.js';
@@ -86,13 +86,14 @@ function homeView() {
 }
 const fab = `<button class="fab" data-act="log">${icons.plus} Log</button>`;
 
+// One location check each time the app opens, and never again until the next open.
 async function lookNearby() {
-  if (!S().nearby || document.hidden || Date.now() - ui.nearAt < 120000) return;
+  if (ui.nearAt || !S().nearby || document.hidden) return;
   ui.nearAt = Date.now();
   try { ui.near = await nearby(S()); } catch { ui.near = null; } // no location: stay quiet
-  ui.nearPick = 0;
-  const box = document.querySelector('#near'); if (box) box.innerHTML = nearHtml();
+  ui.nearPick = 0; drawNear();
 }
+const drawNear = () => { const box = document.querySelector('#near'); if (box) box.innerHTML = nearHtml(); };
 
 /* ---------- Budget ---------- */
 function budgetView() {
@@ -354,7 +355,7 @@ view.addEventListener('pointerdown', e => {
     for (const t of ['pointermove', 'pointerup', 'pointercancel']) document.removeEventListener(t, t === 'pointermove' ? move : end);
     if (!on) return;
     row.classList.remove('moving'); item.style.transform = '';
-    swiped = true; setTimeout(() => { swiped = false; }, 60);
+    swiped = true; later(() => { swiped = false; }, 60);
     if (base + dx < -220) remove(row.querySelector('.del').dataset.id);
     else row.classList.toggle('open', base + dx < -44);
   };
@@ -365,7 +366,8 @@ dragGoals(view);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) return;
   if (day !== E.today()) { day = E.today(); ui.month = E.monthOf(day); if (!sheets.length) render(); }
-  lookNearby();
+  if (ui.near && Date.now() - ui.nearAt > FRESH) { ui.near = null; drawNear(); } // you've probably moved
+  lookNearby(); // only does anything if the app opened while hidden
 });
 
 if ('serviceWorker' in navigator && location.hostname !== 'localhost') navigator.serviceWorker.register('sw.js').catch(() => {});

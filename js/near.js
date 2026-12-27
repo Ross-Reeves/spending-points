@@ -4,6 +4,10 @@
 // one lookup per place per week (saved on the phone) and never two within 15 s.
 // The browser identifies this site by itself; pages can't set a User-Agent.
 import { findStore } from './engine.js';
+import { later } from './core.js';
+
+// How long a location is trusted, since it is only checked once.
+export const FRESH = 120000;
 
 const SERVERS = ['https://ovp.dresel.systems/api-na/interpreter', 'https://overpass.private.coffee/api/interpreter'];
 const RADIUS = 150, WEEK = 7 * 86400000, KEY = 'near-cache';
@@ -35,9 +39,14 @@ export function readPlaces(elements, here, state) {
     .filter(p => !seen.has(p.name) && seen.add(p.name)).slice(0, 3);
 }
 
+const shown = () => new Promise(done => {
+  if (!document.hidden) return done();
+  document.addEventListener('visibilitychange', () => done(), { once: true });
+});
+
 export async function nearby(state) {
   if (!navigator.onLine) return [];
-  const c = await locate();
+  const c = await locate(), at = Date.now();
   // About 10 metres of precision is enough to find a store.
   const here = { lat: +c.latitude.toFixed(4), lon: +c.longitude.toFixed(4) };
   let cache = {};
@@ -49,17 +58,22 @@ export async function nearby(state) {
   // Wide enough that a saved answer still works from anywhere in the same small square.
   const near = `(around:${RADIUS + 60},${here.lat},${here.lon})[name]`;
   const query = `[out:json][timeout:10];(nwr${near}[shop];nwr${near}[amenity~"^(fuel|charging_station|restaurant|fast_food|cafe|ice_cream|bar|pub|food_court|pharmacy|cinema|theatre|clinic|dentist|doctors)$"];nwr${near}[tourism~"^(hotel|motel|hostel)$"];);out center tags 60;`;
-  for (const server of SERVERS) {
-    const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 12000);
+  for (let i = 0; i < SERVERS.length; i++) {
+    await shown();
+    if (Date.now() - at > FRESH) return [];
+    const stop = new AbortController(), cancel = later(() => stop.abort(), 12000);
+    // Hiding the app stops the request. The same server is asked again on return.
+    const hide = () => { i--; stop.abort(); };
+    document.addEventListener('visibilitychange', hide, { once: true });
     try {
-      const r = await fetch(server, { method: 'POST', body: new URLSearchParams({ data: query }), signal: stop.signal });
+      const r = await fetch(SERVERS[i], { method: 'POST', body: new URLSearchParams({ data: query }), signal: stop.signal });
       if (!r.ok) continue;
       const found = (await r.json()).elements.map(e => ({ lat: e.lat ?? e.center?.lat, lon: e.lon ?? e.center?.lon, tags: { name: e.tags?.name, brand: e.tags?.brand, amenity: e.tags?.amenity, shop: e.tags?.shop, tourism: e.tags?.tourism } }));
       cache[key] = { at: Date.now(), found };
       const keep = Object.entries(cache).sort((a, b) => b[1].at - a[1].at).slice(0, 40);
       try { localStorage.setItem(KEY, JSON.stringify(Object.fromEntries(keep))); } catch { /* full: fine */ }
       return readPlaces(found, here, state);
-    } catch { /* try the next one */ } finally { clearTimeout(timer); }
+    } catch { /* try the next one */ } finally { cancel(); document.removeEventListener('visibilitychange', hide); }
   }
   return [];
 }

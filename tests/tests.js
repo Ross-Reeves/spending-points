@@ -4,6 +4,7 @@ import * as E from '../js/engine.js';
 import * as I from '../js/importer.js';
 import * as X from '../js/exporter.js';
 import { readPlaces } from '../js/near.js';
+import { later } from '../js/core.js';
 
 const Q4 = { id: 'q4', start: '2026-10-01', end: '2026-12-31', text: 'Grocery stores (excluding Walmart & Target), Dining, American Red Cross', activated: true };
 const LOCAL = [
@@ -272,6 +273,22 @@ await asks("A file the phone can't open gets a clear message", async () => { try
 await asks('Pasted columns with tabs work', () => is(I.readBankCsv('Transaction Date\tPost Date\tDescription\tCategory\tType\tAmount\n12/11/2026\t12/12/2026\tCAFE, RIO\tFood\tSale\t-14.52').lines[0].amount, -14.52));
 await asks('Pasted settings with curly quotes work', () => is(X.readAppFile('\u201Ckind\u201D'.replace(/^/, '{') + ':\u201Cspending-points-settings\u201D}').kind, 'settings'));
 await asks('Cut-off settings text is explained', () => { try { X.readAppFile('{"kind": "spending'); } catch (e) { return is(/missing/.test(e.message), true); } throw new Error('It was accepted'); });
+
+/* ---------- nothing runs in the background ---------- */
+const quiet = async (name, fn) => { try { results.push({ group: 'Battery', name, ok: true, detail: await fn() }); } catch (e) { results.push({ group: 'Battery', name, ok: false, detail: e.message }); } };
+const get = async f => (await fetch(`../${f}`, { cache: 'no-store' })).text();
+const files = ['sw.js', ...(await get('sw.js')).match(/(?:js\/[\w-]+\.js|index\.html)/g)];
+const code = await Promise.all(files.map(async f => [f, await get(f)]));
+const using = re => code.filter(([, t]) => re.test(t)).map(([f]) => f);
+await quiet('No constant location, wake lock, repeating timers, audio or video', () => is([files.length > 10, using(/watchPosition|wakeLock|setInterval|requestAnimationFrame|<audio|<video|\bAudio\(|AudioContext|createElement\(['"](audio|video)/i)], [true, []]));
+await quiet('Location is asked for in one place, and every timer can pause', () => is([using(/getCurrentPosition/), using(/setTimeout/)], [['js/near.js'], ['js/core.js']]));
+await quiet('Timers stop while hidden and carry on after', async () => {
+  const wait = ms => new Promise(r => setTimeout(r, ms)), hide = v => { Object.defineProperty(document, 'hidden', { value: v, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); };
+  const seen = []; let ran = 0;
+  later(() => ran++, 60); hide(true); later(() => ran++, 10); await wait(150); seen.push(ran); hide(false); await wait(150); seen.push(ran);
+  later(() => ran++, 20)(); await wait(60); seen.push(ran); delete document.hidden;
+  return is(seen, [0, 2, 2]);
+});
 
 /* ---------- show results ---------- */
 const failed = results.filter(r => !r.ok).length;
