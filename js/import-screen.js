@@ -1,7 +1,8 @@
 import * as E from './engine.js';
-import { readTextFile, readBankCsv, matchCard, guessCard, planImport, toAdd, applyImport } from './importer.js';
+import { readTextFile, readBankCsv, matchCard, guessCard, planImport, toAdd, undecided, replaced, applyImport, undoImport } from './importer.js';
 import { app, actions } from './core.js';
 import { esc, usd, openSheet, toast, importSheet } from './ui.js';
+import { money } from './exporter.js';
 import { plastic } from './app.js';
 
 const S = () => app.state;
@@ -20,12 +21,29 @@ actions.importBank = () => importSheet({
   },
 });
 function preview(file) {
-  const start = { card: guessCard(file, S().cards), guessed: true, useOne: false, flip: file.flip };
-  // Re-sorting after a card change keeps the switches already turned on or off.
-  const plan = (d, keep = true) => {
-    const old = keep && d.plan;
-    d.plan = planImport(file, d.card, S(), d.flip, d.useOne);
-    if (old) for (const k of ['duplicates', 'skipped']) d.plan[k].forEach((x, i) => { x.take = old[k][i].take; });
+  const start = { card: guessCard(file, S().cards), guessed: true, useOne: false, flip: file.flip, addCategories: true };
+  // Re-sorting after a change keeps the choices already made about the same lines.
+  const plan = d => {
+    const old = d.plan;
+    d.plan = planImport(file, d.card, S(), d.flip, d.useOne, d.addCategories);
+    if (!old) return;
+    for (const x of d.plan.duplicates) x.choice = old.duplicates.find(o => o.n === x.n && o.existing.id === x.existing.id)?.choice || null;
+    for (const x of d.plan.skipped) x.take = !!old.skipped.find(o => o.n === x.n && o.reason === x.reason)?.take;
+  };
+  const budgetName = (d, id) => { const b = S().budgets.find(x => x.id === id) || d.plan.newBudgets.find(x => x.id === id); return b ? b.name : 'Needs category'; };
+  // What is saved now, next to what Replace would leave. Differences are bold.
+  const compare = (d, x, i) => {
+    const now = x.existing, next = replaced(now, x.row, x.given, S()), yes = v => (v ? 'Yes' : 'No');
+    const line = (label, a, b, kept) => `<tr><th scope="row">${label}</th><td>${esc(a)}</td><td>${a === b ? esc(b) : `<strong>${esc(b)}</strong>`}${kept ? '<br><span class="tiny soft">Not in file, kept</span>' : ''}</td></tr>`;
+    const choice = (id, label) => `<button class="chip" data-act="choose" data-i="${i}" data-choice="${id}" aria-pressed="${x.choice === id}">${label}</button>`;
+    return `<div class="card dupe" role="group" aria-label="${esc(now.merchant || 'Purchase')} ${money(now.amount)}" data-dupe="${i}"><p><strong class="num">${money(x.row.amount)}</strong> <span class="soft">on ${cardName(x.row)}</span></p>
+      <table><thead><tr><td></td><th scope="col">Existing</th><th scope="col">File</th></tr></thead><tbody>
+        ${line('Date', short(now.date), short(next.date))}
+        ${line('Merchant', now.merchant || now.note || 'None', next.merchant || next.note || 'None')}
+        ${line('Category', budgetName(d, now.budget), budgetName(d, next.budget), !x.given.category && next.budget === now.budget)}
+        ${line('Reimbursed', yes(now.reimbursed), yes(next.reimbursed), !x.given.reimbursed)}
+      </tbody></table>
+      <div class="choices">${choice('skip', 'Skip')}${choice('replace', 'Replace')}${choice('add', 'Add anyway')}</div></div>`;
   };
   const noCard = () => file.lines.filter(l => !matchCard(l.cardText, S().cards));
   const cardName = r => (r.card ? esc(E.cardOf(S(), r.card)?.short) : '<span class="over-text">No card yet</span>');
@@ -33,38 +51,48 @@ function preview(file) {
   openSheet({
     title: 'Import purchases', saveLabel: 'Import', tall: true, draft: start,
     body: (d, sh) => {
-      const p = d.plan, adding = toAdd(p), loose = p.ready.filter(r => !r.budget).length;
+      const p = d.plan, adding = toAdd(p), loose = adding.filter(r => !r.budget).length, open = undecided(p), replacing = p.duplicates.filter(x => x.choice === 'replace').length, total = E.sum(adding.map(r => r.amount));
       const blank = noCard(), unknown = [...new Set(blank.map(l => l.cardText).filter(t => E.norm(t)))];
       const picking = d.useOne || blank.length > 0;
       const heading = d.useOne ? 'Card for every purchase' : file.hasCards ? `Card for the ${blank.length} line${blank.length === 1 ? '' : 's'} without one` : 'Which card is this file for?';
       return `<p class="hint" style="margin-top:0">${{ chase: 'Chase file', bank: 'Bank or credit union file' }[file.guess] || 'Purchase list'} · ${file.lines.length} lines${file.unreadable ? ` · ${file.unreadable} couldn't be read` : ''}</p>
-        ${sh.error ? `<p class="err" role="alert">${esc(sh.error)}</p>` : ''}
+        ${sh.error && !d.askDupes ? `<p class="err" role="alert">${esc(sh.error)}</p>` : ''}
         ${file.hasCards ? `<div class="list"><label class="item"><span class="grow">Use one card for everything<br><span class="small soft">Off: each purchase keeps the card in the file's Card column.</span></span><input type="checkbox" class="sw" data-bind="useOne" data-redraw ${d.useOne ? 'checked' : ''}></label></div>` : ''}
         ${picking ? `<div class="section" style="margin-top:0"><h3>${heading}</h3></div>
         ${unknown.length && !d.useOne ? `<p class="hint" style="margin-top:0">Not sure which card this is: ${unknown.slice(0, 4).map(t => `“${esc(t)}”`).join(', ')}.</p>` : ''}
         ${d.card && d.guessed ? '<p class="hint" style="margin-top:0">This card is a guess from the file. Change it if it\'s wrong.</p>' : ''}
         <div class="list">${S().cards.map(c => `<label class="item">${plastic(c, true)}<span class="grow">${esc(c.name)}</span><input type="radio" name="card" value="${esc(c.id)}" data-bind="card" data-redraw ${c.id === d.card ? 'checked' : ''} style="flex:none;width:22px;height:22px"></label>`).join('')}<button class="item" style="color:var(--blue)" data-act="addCard">+ Add card</button></div>` : ''}
-        <div class="card"><p class="pick-name">${adding.length} to add · ${usd(E.sum(adding.map(r => r.amount)))}</p>${loose ? `<p class="small soft">${loose} will need a category.</p>` : ''}${p.already.length ? `<p class="small soft">${p.already.length} already imported before.</p>` : ''}</div>
-        ${p.duplicates.length ? `<div class="section"><h3>Already logged?</h3></div><p class="hint" style="margin-top:0">Turn on only the ones that are really separate purchases.</p><div class="list">${p.duplicates.map((x, i) => `<label class="item"><span class="grow">${esc(x.row.merchant)} <span class="num">$${x.row.amount.toFixed(2)}</span><br><span class="small soft">Bank: ${short(x.row.date)} · ${cardName(x.row)}. You logged ${esc(x.existing.merchant || x.existing.note || 'a purchase')} on ${short(x.existing.date)}.</span></span><span class="small soft">Add</span><input type="checkbox" class="sw" data-bind="plan.duplicates.${i}.take" data-redraw ${x.take ? 'checked' : ''}></label>`).join('')}</div>` : ''}
-        ${p.ready.length ? `<div class="section"><h3>New purchases</h3></div><div class="list">${p.ready.map(r => { const b = S().budgets.find(x => x.id === r.budget); return `<div class="item"><span style="font-size:20px" aria-hidden="true">${b ? esc(b.emoji) : '🏷️'}</span><span class="grow">${esc(r.merchant)}<br><span class="small soft">${short(r.date)} · ${cardName(r)}</span></span><span class="num">$${r.amount.toFixed(2)}</span></div>`; }).join('')}</div>` : ''}
-        ${p.skipped.length ? `<div class="section"><h3>Skipped</h3></div><p class="hint" style="margin-top:0">These don't look like purchases. Turn on any that are.</p><div class="list">${p.skipped.map((x, i) => `<label class="item"><span class="grow">${esc(x.row.merchant)}<br><span class="small soft">${short(x.row.date)} · ${cardName(x.row)} · ${esc(x.reason)}</span></span><span class="num">$${x.row.amount.toFixed(2)}</span><input type="checkbox" class="sw" data-bind="plan.skipped.${i}.take" data-redraw ${x.take ? 'checked' : ''}></label>`).join('')}</div>` : ''}
-        ${file.bank === 'chase' ? '' : `<div class="list"><label class="item"><span class="grow">Purchases and deposits are swapped<br><span class="small soft">Turn this on or off if deposits show up as purchases.</span></span><input type="checkbox" class="sw" data-bind="flip" data-redraw ${d.flip ? 'checked' : ''}></label></div>`}`;
+        <div class="card"><p class="pick-name">${adding.length} to add · ${usd(total)}</p>${replacing ? `<p class="small soft">${replacing} to replace.</p>` : ''}${open ? `<p class="small near-text">${open} possible duplicate${open > 1 ? 's' : ''} to decide.</p>` : ''}${loose ? `<p class="small soft">${loose} will need a category.</p>` : ''}</div>
+        ${p.unknownCategories.length ? `<div class="list"><label class="item"><span class="grow">Add new categories from the file<br><span class="small soft">${p.unknownCategories.map(esc).join(', ')}. Track only, with no limit.</span></span><input type="checkbox" class="sw" data-bind="addCategories" data-redraw ${d.addCategories ? 'checked' : ''}></label></div>` : ''}
+        ${p.duplicates.length ? `<div class="section"><h3>Possible duplicates</h3><span class="small soft">${p.duplicates.length}</span></div>
+        <p class="hint" style="margin-top:0">Same card and amount, within 3 days. Skip leaves yours alone, Replace overwrites it with the file's version, and Add anyway keeps both.</p>
+        ${sh.error && d.askDupes ? `<p class="err" role="alert">${esc(sh.error)}</p>` : ''}
+        ${p.duplicates.length > 1 ? `<div class="card"><p class="small soft" style="margin-bottom:8px">Apply to all ${p.duplicates.length}</p><div class="row-btns">${[['skip', 'Skip all'], ['replace', 'Replace all']].map(([id, label]) => `<button class="chip" style="text-align:center" data-act="chooseAll" data-choice="${id}" aria-pressed="${p.duplicates.every(x => x.choice === id)}">${label}</button>`).join('')}</div></div>` : ''}
+        ${p.duplicates.map((x, i) => compare(d, x, i)).join('')}` : ''}
+        ${p.ready.length ? `<div class="section"><h3>New purchases</h3></div><div class="list">${p.ready.map(r => { const b = S().budgets.find(x => x.id === r.budget); return `<div class="item"><span style="font-size:20px" aria-hidden="true">${b ? esc(b.emoji) : '🏷️'}</span><span class="grow">${esc(r.merchant)}<br><span class="small soft">${short(r.date)} · ${cardName(r)} · ${esc(budgetName(d, r.budget))}</span>${r.amount < 0 ? ' <span class="tag ok">Refund</span>' : ''}${r.reimbursed ? ' <span class="tag">Reimbursed</span>' : ''}${r.business ? ' <span class="tag">Business</span>' : ''}</span><span class="num">${money(r.amount)}</span></div>`; }).join('')}</div>` : ''}
+        ${p.skipped.length ? `<div class="section"><h3>Skipped</h3></div><p class="hint" style="margin-top:0">These don't look like purchases or refunds. Turn on any to add them. A minus means money back.</p><div class="list">${p.skipped.map((x, i) => `<label class="item"><span class="grow">${esc(x.row.merchant)}<br><span class="small soft">${short(x.row.date)} · ${cardName(x.row)} · ${esc(x.reason)}</span></span><span class="num">${money(x.row.amount)}</span><input type="checkbox" class="sw" data-bind="plan.skipped.${i}.take" data-redraw ${x.take ? 'checked' : ''}></label>`).join('')}</div>` : ''}
+        ${file.bank === 'chase' ? '' : `<div class="list"><label class="item"><span class="grow">Negative amounts are refunds<br><span class="small soft">Turn off if your file writes purchases as negatives.</span></span><input type="checkbox" class="sw" data-bind="flip" data-redraw ${d.flip ? 'checked' : ''}></label></div>`}`;
     },
     onInput: (k, d, sh) => {
       if (k === 'card') d.guessed = false;
-      if (k === 'card' || k === 'flip' || k === 'useOne') { sh.error = ''; plan(d, k !== 'flip'); }
+      if (['card', 'flip', 'useOne', 'addCategories'].includes(k)) { sh.error = ''; plan(d); }
     },
     acts: {
+      choose: ({ i, choice }, sh) => { sh.draft.plan.duplicates[i].choice = choice; sh.error = ''; sh.refresh(); sh.el.querySelector(`[data-dupe="${i}"] [data-choice="${choice}"]`)?.focus({ preventScroll: true }); },
+      chooseAll: ({ choice }, sh) => { for (const x of sh.draft.plan.duplicates) x.choice = choice; sh.error = ''; sh.refresh(); sh.el.querySelector(`[data-act="chooseAll"][data-choice="${choice}"]`)?.focus({ preventScroll: true }); },
       addCard: (_, sh) => actions.card({ csv: file.bank, onAdded: id => { Object.assign(sh.draft, { card: id, guessed: false }); sh.error = ''; plan(sh.draft); sh.refresh(); } }),
     },
     save: (d, sh) => {
+      d.askDupes = false;
       const left = toAdd(d.plan).filter(r => !r.card).length;
       if (left) return sh.fail(file.hasCards && !d.useOne ? `Choose a card for the ${left} purchase${left > 1 ? 's' : ''} without one.` : 'Choose which card this file is for.');
-      const added = applyImport(d.plan, S()), ids = new Set(added.map(p => p.id));
+      const open = undecided(d.plan);
+      if (open) { d.askDupes = true; return sh.fail(`Choose Skip, Replace or Add anyway for ${open === 1 ? 'the last one' : `the ${open} that are left`}.`); }
+      const done = applyImport(d.plan, S()), { added, changed } = done;
       sh.close(); app.commit();
-      const undo = () => { S().purchases = S().purchases.filter(p => !ids.has(p.id)); app.commit(); };
-      toast(added.length ? `Added ${added.length} purchase${added.length > 1 ? 's' : ''}` : 'Nothing new to add', added.length ? 'Undo' : null, undo);
-      if (added.some(p => !p.budget)) actions.needs({});
+      const parts = [added.length && `added ${added.length}`, changed.length && `replaced ${changed.length}`].filter(Boolean).join(', ');
+      toast(parts ? parts[0].toUpperCase() + parts.slice(1) : 'Nothing to add', parts ? 'Undo' : null, () => { undoImport(done, S()); app.commit(); });
+      if ([...added, ...changed].some(p => !p.budget)) actions.needs({});
     },
   });
 }

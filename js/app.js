@@ -1,8 +1,8 @@
 import * as store from './store.js';
-import { STORE_TYPES } from './data.js';
+import { STORE_TYPES, TYPE_FOR } from './data.js';
 import * as E from './engine.js';
 import { learnStore } from './importer.js';
-import { monthName } from './exporter.js';
+import { money, monthName } from './exporter.js';
 import { nearby } from './near.js';
 import { esc, num, usd, icons, chev, ring, openSheet, topSheet, sheets, toast } from './ui.js';
 import { app, actions } from './core.js';
@@ -178,7 +178,7 @@ const newest = (a, b) => b.date.localeCompare(a.date) || String(b.id).localeComp
 const dayName = d => (d === E.today() ? 'Today' : E.dayGap(d, E.today()) === 1 ? 'Yesterday' : E.toDate(d).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', ...(d.slice(0, 4) === E.today().slice(0, 4) ? {} : { year: 'numeric' }) }));
 function purchaseRow(p, swipe = true) {
   const s = S(), b = s.budgets.find(x => x.id === p.budget), c = E.cardOf(s, p.card);
-  const row = `<button class="item" data-act="edit" data-id="${esc(p.id)}"><span style="font-size:22px" aria-hidden="true">${b ? esc(b.emoji) : '🏷️'}</span><span class="grow"><span>${esc(p.merchant || p.note || b?.name || 'Purchase')}</span><br><span class="small soft">${swipe ? '' : `${dayName(p.date)} · `}${esc(c?.short || 'Unknown card')}</span> ${b ? '' : '<span class="tag warn">Needs category</span>'} ${p.reimbursed ? '<span class="tag">Reimbursed</span>' : ''} ${p.business ? '<span class="tag">Business</span>' : ''}</span><span class="end num">$${p.amount.toFixed(2)}</span></button>`;
+  const row = `<button class="item" data-act="edit" data-id="${esc(p.id)}"><span style="font-size:22px" aria-hidden="true">${b ? esc(b.emoji) : '🏷️'}</span><span class="grow"><span>${esc(p.merchant || p.note || b?.name || 'Purchase')}</span><br><span class="small soft">${swipe ? '' : `${dayName(p.date)} · `}${esc(c?.short || 'Unknown card')}</span> ${b ? '' : '<span class="tag warn">Needs category</span>'} ${p.reimbursed ? '<span class="tag">Reimbursed</span>' : ''} ${p.business ? '<span class="tag">Business</span>' : ''} ${p.amount < 0 ? '<span class="tag ok">Refund</span>' : ''}</span><span class="end num">${money(p.amount)}</span></button>`;
   return swipe ? `<div class="swipe"><button class="del" data-act="delete" data-id="${esc(p.id)}" tabindex="-1">Delete</button>${row}</div>` : row;
 }
 function logList() {
@@ -186,7 +186,7 @@ function logList() {
   const list = s.purchases.filter(p => !q || E.norm([p.merchant, p.note, p.amount.toFixed(2), s.budgets.find(b => b.id === p.budget)?.name, E.cardOf(s, p.card)?.name, p.business ? 'business' : '', p.reimbursed ? 'reimbursed' : ''].join(' ')).includes(q)).sort(newest);
   if (!list.length) return q ? '<p class="empty">Nothing matches that search.</p>' : '<div class="empty"><h2>No purchases yet</h2><p>Tap Log to add one, or Import to bring in a bank file.</p></div>';
   const days = Map.groupBy ? Map.groupBy(list.slice(0, 400), p => p.date) : list.slice(0, 400).reduce((m, p) => m.set(p.date, [...(m.get(p.date) || []), p]), new Map());
-  return [...days].map(([d, ps]) => `<div class="section"><h3>${dayName(d)}</h3><span class="small soft num">$${E.sum(ps.map(p => p.amount)).toFixed(2)}</span></div><div class="list">${ps.map(p => purchaseRow(p)).join('')}</div>`).join('')
+  return [...days].map(([d, ps]) => `<div class="section"><h3>${dayName(d)}</h3><span class="small soft num">${money(E.sum(ps.map(p => p.amount)))}</span></div><div class="list">${ps.map(p => purchaseRow(p)).join('')}</div>`).join('')
     + (list.length > 400 ? '<p class="empty">Showing the newest 400. Search to find older ones.</p>' : '');
 }
 function logView() {
@@ -197,14 +197,14 @@ function logView() {
     <div id="log-list">${logList()}</div>${fab}`;
 }
 
-const TYPE_FOR = { eat: 'dining', gas: 'gas', home: 'grocery', subs: 'subscriptions', medical: 'medical' };
 actions.edit = ({ id }) => entry(S().purchases.find(p => p.id === id));
 actions.log = ({ log }) => entry(null, log ? JSON.parse(log) : {});
 
 function entry(old, pre = {}) {
   const s = S();
   const touched = { type: !!old || !!pre.type, budget: !!old || !!pre.budget, card: !!old || !!pre.abroad };
-  const start = old ? { ...old, budget: old.budget || '' } : {
+  const refund = old?.amount < 0; // shown without its minus sign, and stays a refund when saved
+  const start = old ? { ...old, amount: Math.abs(old.amount), budget: old.budget || '' } : {
     amount: '', merchant: pre.merchant || '', type: pre.type || 'other', date: E.today(), note: '', reimbursed: false, business: false,
     budget: pre.budget || (pre.type && E.budgetFor(pre.type, E.findStore(pre.merchant, s), s)) || '',
     card: pre.card || E.recommend({ type: 'other' }, s).best?.card.id || s.cards[0]?.id,
@@ -212,7 +212,7 @@ function entry(old, pre = {}) {
   const set = (sh, key, value) => { sh.draft[key] = value; const f = sh.el.querySelector(`[data-bind="${key}"]`); if (f) f.value = value || ''; };
   const rePick = (d, sh) => { if (touched.card) return; const r = E.recommend({ type: d.type, merchant: d.merchant, date: d.date, amount: num(d.amount) }, S()).best; if (r) set(sh, 'card', r.card.id); };
   openSheet({
-    title: old ? 'Edit purchase' : 'Log a purchase', draft: start,
+    title: refund ? 'Edit refund' : old ? 'Edit purchase' : 'Log a purchase', draft: start,
     body: (d, sh) => `<div class="amount"><span>$</span><input ${old ? '' : 'data-focus'} inputmode="decimal" enterkeyhint="done" autocomplete="off" data-bind="amount" aria-label="Amount" placeholder="0.00" value="${esc(d.amount)}"></div>
       ${sh.error ? `<p class="err" role="alert">${esc(sh.error)}</p>` : ''}
       <div class="list">
@@ -243,7 +243,7 @@ function entry(old, pre = {}) {
       const amount = num(d.amount);
       if (!amount) return sh.fail('Enter an amount.');
       if (!/^\d{4}-\d\d-\d\d$/.test(d.date)) return sh.fail('Pick a date.');
-      const p = { ...d, amount, merchant: d.merchant.trim(), note: d.note.trim(), budget: d.budget || null };
+      const p = { ...d, amount: refund ? -amount : amount, merchant: d.merchant.trim(), note: d.note.trim(), budget: d.budget || null };
       if (old) {
         Object.assign(S().purchases.find(x => x.id === old.id), p);
         if (p.source === 'csv' && p.budget && (p.budget !== old.budget || p.type !== old.type)) learnStore(S(), p);
@@ -270,7 +270,7 @@ actions.needs = () => {
       const [p, ...rest] = next();
       if (!p) return '<div class="empty"><h2>All sorted</h2><p>Every purchase has a category.</p></div>';
       if (d.id !== p.id) { d.id = p.id; d.type = p.type; }
-      return `<div class="card" style="text-align:center"><p class="pick-name">${esc(p.merchant || p.note || 'Purchase')}</p><p class="num">$${p.amount.toFixed(2)} · ${dayName(p.date)} · ${esc(E.cardOf(S(), p.card)?.short || '')}</p>${rest.length ? `<p class="small soft">${rest.length} more after this</p>` : ''}</div>
+      return `<div class="card" style="text-align:center"><p class="pick-name">${esc(p.merchant || p.note || 'Purchase')}</p><p class="num">${money(p.amount)} · ${dayName(p.date)} · ${esc(E.cardOf(S(), p.card)?.short || '')}</p>${rest.length ? `<p class="small soft">${rest.length} more after this</p>` : ''}</div>
         <div class="chips" style="margin-bottom:16px">${S().budgets.filter(b => !b.archived).map(b => `<button class="chip" style="background:var(--card)" data-act="sort" data-id="${esc(b.id)}">${esc(b.emoji)} ${esc(b.name)}</button>`).join('')}</div>
         <div class="list"><div class="item"><label for="n-type">Store type, for points</label><select id="n-type" data-bind="type">${typeOptions(d.type)}</select></div></div>
         <button class="btn quiet" data-act="skip">Skip for now</button>`;

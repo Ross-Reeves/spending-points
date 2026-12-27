@@ -83,9 +83,9 @@ export function inRotating(quarter, type, merchant, state) {
 
 export function capUsed(state, card, quarter) {
   if (!quarter || !card?.rotating) return 0;
-  return sum(state.purchases
+  return Math.max(0, sum(state.purchases
     .filter(p => p.card === card.id && p.date >= quarter.start && p.date <= quarter.end && inRotating(quarter, p.type, p.merchant, state))
-    .map(p => p.amount));
+    .map(p => p.amount)));
 }
 
 export function quarterNotice(state, date = today()) {
@@ -238,7 +238,7 @@ export const spentIn = (state, budgetId, month) => sum(inMonth(state, month).fil
 // soft = a guide amount: it can go over without turning orange or red.
 export function ringStatus(spent, limit, soft) {
   if (limit == null) return { level: 'track', fill: 0 };
-  const part = limit > 0 ? spent / limit : spent > 0 ? Infinity : 0;
+  const part = limit > 0 ? Math.max(0, spent / limit) : spent > 0 ? Infinity : 0; // refunds can take spent below zero
   if (soft) return { level: 'ok', fill: Math.min(1, part) };
   return { level: part > 1 ? 'over' : part >= 0.8 ? 'near' : 'ok', fill: Math.min(1, part) };
 }
@@ -247,7 +247,7 @@ export function rings(state, month) {
   return state.budgets.map(b => {
     const spent = spentIn(state, b.id, month), limit = limitIn(b, month);
     return { budget: b, spent, limit, ...ringStatus(spent, limit, b.soft) };
-  }).filter(r => !r.budget.archived || r.spent > 0);
+  }).filter(r => !r.budget.archived || r.spent !== 0);
 }
 
 export const uncategorized = (state, month) =>

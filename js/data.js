@@ -80,7 +80,11 @@ export const DEFAULT_BUDGETS = [
   { id: 'invest', name: 'Self-investing', emoji: '📚' },
   { id: 'medical', name: 'Medical', emoji: '🩺' },
   { id: 'business', name: 'Business', emoji: '💼' },
+  { id: 'other', name: 'Other', emoji: '🛍️' },
 ];
+
+// The store type to assume when only the budget category is known.
+export const TYPE_FOR = { eat: 'dining', gas: 'gas', home: 'grocery', subs: 'subscriptions', medical: 'medical' };
 
 // Rules. `also` = other spellings, including how it looks on a statement.
 // `exact` = only when it is the whole text (for words that are too common).
@@ -122,6 +126,10 @@ export const DEFAULT_RULES = [
   // Streaming and subscriptions
   m('Netflix', 'streaming'), m('Hulu', 'streaming'), m('Disney Plus', 'streaming', { also: ['disneyplus'] }), m('Spotify', 'streaming'), m('YouTube', 'streaming', { also: ['youtubepremium', 'google youtube'] }), m('HBO Max', 'streaming', { also: ['hbomax'] }), m('Peacock', 'streaming'), m('Apple Music', 'streaming'),
   m('Claude', 'subscriptions', { also: ['anthropic', 'claude ai'] }), m('iCloud', 'subscriptions', { also: ['apple com bill'] }),
+  // Sorted by request. keepName = show the name from the file, not this one.
+  m('BYU Concession', 'dining', { also: ['byu concessions'] }),
+  m('Parking', 'travel', { also: ['pspt'], budget: 'other', keepName: true }),
+  m('Taykus', 'other', { budget: 'fun' }),
   // People and giving
   m('Venmo', 'other', { budget: 'social' }), m('Zelle', 'other', { budget: 'social' }),
   m('American Red Cross', 'charity', { also: ['red cross'] }),
@@ -132,7 +140,7 @@ export const DEFAULT_RULES = [
   w('dinner', 'dining', { also: ['lunch', 'breakfast', 'restaurant', 'dining', 'eating out', 'takeout', 'fast food', 'food', 'coffee', 'soda', 'ice cream', 'pizza', 'burger', 'tacos', 'sushi', 'frozen yogurt', 'date night'] }),
   w('prescription', 'drugstore', { also: ['medicine', 'pharmacy', 'drugstore', 'vitamins'] }),
   w('doctor', 'medical', { also: ['dentist', 'copay', 'hospital', 'medical'] }),
-  w('parking', 'travel', { also: ['transit', 'train', 'bus', 'toll', 'taxi', 'rental car', 'car rental', 'cruise'] }),
+  w('transit', 'travel', { also: ['train', 'bus', 'toll', 'taxi', 'rental car', 'car rental', 'cruise'] }),
   w('streaming', 'streaming', { also: ['tv subscription', 'music subscription'] }),
   w('subscription', 'subscriptions', { also: ['app', 'software'] }),
   w('donation', 'charity', { also: ['charity', 'donate'] }),
