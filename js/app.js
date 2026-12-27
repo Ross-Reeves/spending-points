@@ -287,7 +287,7 @@ actions.needs = () => {
         p.type = sh.draft.type === 'other' && TYPE_FOR[id] && TYPE_FOR[id] !== 'grocery' ? TYPE_FOR[id] : sh.draft.type;
         if (p.source === 'csv') {
           learnStore(S(), p);
-          for (const x of S().purchases) if (!x.budget && x.merchant === p.merchant) { x.budget = p.budget; x.type = p.type; }
+          for (const x of S().purchases) if (!x.budget && !x.ask && x.merchant === p.merchant) { x.budget = p.budget; x.type = p.type; }
         }
         app.commit();
       },

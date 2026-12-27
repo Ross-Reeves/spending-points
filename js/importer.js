@@ -210,11 +210,12 @@ export function planImport(file, cardId, state, flip = file.flip, useOne = false
     const row = {};
     const named = fromFile(line.category, row);
     const type = rule?.cat || chaseType || (named !== 'home' && TYPE_FOR[named]) || 'other';
-    // The store decides only when the file gives no category at all.
-    const auto = nameKey(line.category) || !rule ? null : rule.budget === 'other' ? (reason ? null : other()) : budgetFor(type, rule, state);
+    // The store decides only when the file has no Category column. A blank in that column is asked about.
+    const auto = file.has.category || !rule ? null : rule.budget === 'other' ? (reason ? null : other()) : budgetFor(type, rule, state);
     Object.assign(row, {
       id: uid(), date: line.date, amount: signed(line, flip, reason), merchant: rule && !rule.learned && !rule.keepName ? rule.name : line.merchant || 'Unknown',
       note: line.note, type, budget: named || auto, card: own?.id || cardId || '', reimbursed: line.reimbursed, business: line.business, source: 'csv',
+      ...(file.has.category && !named ? { ask: true } : {}), // one answer never fills in another purchase
     });
     if (reason) plan.skipped.push({ n, row, reason, take: false });
     else open.push({ n, row, given: { ...file.has, category: !!named } });
@@ -245,7 +246,7 @@ export function planImport(file, cardId, state, flip = file.flip, useOne = false
 export function replaced(existing, row, given, state) {
   const keepBudget = !given.category && state.budgets.some(b => b.id === existing.budget);
   return {
-    ...existing, date: row.date, amount: row.amount, card: row.card, source: 'csv',
+    ...existing, date: row.date, amount: row.amount, card: row.card, source: 'csv', ask: row.ask,
     merchant: row.merchant === 'Unknown' ? existing.merchant : row.merchant,
     budget: keepBudget ? existing.budget : row.budget,
     type: keepBudget || row.budget === existing.budget ? existing.type : row.type,

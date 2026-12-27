@@ -143,7 +143,7 @@ describe('Bank CSV import', () => {
   test('Skips transfers, card payments and deposits; keeps Venmo', () => { const p = I.planImport(I.readBankCsv(UNION), 'debit', setup()); return is([p.ready.map(r => r.merchant), p.skipped.map(x => x.reason), p.ready.every(r => r.card === 'debit')], [['Swig', 'Venmo'], ['Transfer', 'Card payment', 'Money in'], true]); });
   test('No account or reference numbers are kept', () => is(/\d{4,}/.test(JSON.stringify(I.readBankCsv(UNION).lines).replace(/2026/g, '')), false));
   test('Unknown stores wait for a category, then are remembered', () => {
-    const s = setup(), blank = t => I.readBankCsv(t.replaceAll('Shopping', '')); I.applyImport(planAll(blank(CHASE), 'flex', s), s);
+    const s = setup(), blank = t => I.readBankCsv(t.replace('Category', 'Other column')); I.applyImport(planAll(blank(CHASE), 'flex', s), s);
     const p = E.uncategorized(s).find(x => /ZED/.test(x.merchant)); const before = p.merchant; p.budget = 'fun'; p.type = 'online'; I.learnStore(s, p);
     const next = planAll(blank(CHASE.replaceAll('12/15/2026', '12/25/2026')), 'flex', s).ready.find(r => /ZED/.test(r.merchant));
     return is([before, next.budget, next.type], ["ZED'S WIDGETS, LLC", 'fun', 'online']);
@@ -207,7 +207,8 @@ describe('Duplicates: Skip, Replace, Add anyway', () => {
 describe("The file's own columns, refunds and store rules", () => {
   const s = setup(), file = I.readBankCsv(OWN), plan = planAll(file, 'flex', s, { familytrips: 'fun' }), row = i => plan.ready[i];
   test('Category, Reimbursed, Business and Note are used exactly', () => is([row(0), row(1), row(3)].map(r => [r.budget, r.reimbursed, r.business, r.note]), [['gift', true, false, 'Lunch 20261201'], ['eat', false, true, ''], ['fun', false, true, '']]));
-  test('An empty Category falls back to the store', () => is(row(4).budget, 'eat'));
+  test('An empty Category is asked about, even at a known store', () => is([row(4).merchant, row(4).budget, row(4).ask], ['Swig', null, true]));
+  test('With no Category column, the store list still sorts', () => is(I.planImport(I.readBankCsv(MIXED), 'flex', setup()).ready[0].budget, 'eat'));
   const one = (name, c = setup(), own) => { const f = I.readBankCsv(`Date,Merchant,Amount,Category\n12/01/2026,Chevron,5,"${name}"`); return I.planImport(f, 'flex', c, f.flip, false, new Map(Object.entries(own || {}))); };
   const refused = (p, c) => { try { I.applyImport(p, c); return false; } catch { return c.purchases.length === 0; } };
   test('Categories match when only capitals and spaces differ', () => is(['eating out', 'EATINGOUT', ' Eating  Out ', 'groceries/household'].map(n => one(n).ready[0].budget), ['eat', 'eat', 'eat', 'home']));
@@ -219,7 +220,7 @@ describe("The file's own columns, refunds and store rules", () => {
   test('Notes are kept exactly, long numbers too', () => is(I.readBankCsv('Date,Merchant,Amount,Note\n12/01/2026,Zed,5,"Order 112-1234567-1234567, gift"').lines[0].note, 'Order 112-1234567-1234567, gift'));
   test('A list with your own columns takes negatives as refunds, even when most are', () => { const f = I.readBankCsv('Date,Merchant,Amount,Reimbursed\n12/01/2026,A,5,\n12/01/2026,B,-6,\n12/01/2026,C,\u22127,'); return is(I.planImport(f, 'flex', setup()).ready.map(r => r.amount), [5, -6, -7]); });
   test("Chase's layout with positive purchases takes negatives as refunds", () => { const f = I.readBankCsv('Transaction Date,Post Date,Description,Type,Amount\n12/01/2026,12/01/2026,A,Sale,5\n12/01/2026,12/01/2026,B,Sale,6\n12/01/2026,12/01/2026,C,Adjustment,-7\n12/01/2026,12/01/2026,D,Payment,-9'), p = I.planImport(f, 'flex', setup()); return is([p.ready.map(r => r.amount), p.skipped.length], [[5, 6, -7], 1]); });
-  test('Negative amounts are refunds and lower the ring', () => { const c = setup(); I.applyImport(planAll(file, 'flex', c), c); return is([row(2).amount, E.spentIn(c, 'eat', '2026-12'), E.ringStatus(-5, 100).fill], [-30, 5.25, 0]); });
+  test('Negative amounts are refunds and lower the ring', () => { const c = setup(); I.applyImport(planAll(file, 'flex', c), c); return is([row(2).amount, E.spentIn(c, 'eat', '2026-12'), E.ringStatus(-5, 100).fill], [-30, 0, 0]); });
   test('A refund gives back Flex cap room', () => { const c = setup({ purchases: [buy({ amount: 50, merchant: 'Harmons', type: 'grocery' }), buy({ amount: -20, merchant: 'Harmons', type: 'grocery' })] }); return is(E.capUsed(c, c.cards[1], c.quarters[0]), 30); });
   test('A card payment in that list is still skipped', () => is(plan.skipped.map(x => x.reason), ['Card payment']));
   test('Bank files with negative purchases still read correctly', () => is([CHASE, UNION, MIXED].map(t => I.readBankCsv(t).flip), [false, false, false]));
