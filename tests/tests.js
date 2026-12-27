@@ -147,6 +147,35 @@ describe('Bank CSV import', () => {
   test('A file that is not a bank CSV is refused', () => is(I.readBankCsv('a,b\n1,2'), null));
 });
 
+// A combined list with a Card column, in a layout that is not Chase's own.
+const MIXED = `Date,Merchant,Amount,Card
+12/11/2026,Cafe Rio,-14.52,Chase Freedom Flex
+12/12/2026,Harmons,-61.10,Freedom Flex
+12/13/2026,Swig,-5.25,Flex
+12/14/2026,Chevron,-40.00,CU Visa
+12/15/2026,Target,-22.00,
+`;
+describe('Which card an import goes to', () => {
+  const cards = setup().cards, named = t => I.matchCard(t, cards)?.id ?? null;
+  const cardsOf = plan => plan.ready.map(r => r.card);
+  test('Chase Freedom Flex rows are saved to the Flex', () => {
+    const s = setup(), file = I.readBankCsv(MIXED.split('\n').slice(0, 4).join('\n'));
+    const added = I.applyImport(I.planImport(file, I.guessCard(file, s.cards), s), s);
+    return is([added.length, s.purchases.map(p => p.card)], [3, ['flex', 'flex', 'flex']]);
+  });
+  test('Flex rows stay on the Flex even if another card is picked', () => is(cardsOf(I.planImport(I.readBankCsv(MIXED), 'debit', setup())), ['flex', 'flex', 'flex', 'cuvisa', 'debit']));
+  test('One card can replace them all', () => is(cardsOf(I.planImport(I.readBankCsv(MIXED), 'sapphire', setup(), false, true)), Array(5).fill('sapphire')));
+  test('Rows without a card stay blank until one is picked', () => is(cardsOf(I.planImport(I.readBankCsv(MIXED), '', setup())).at(-1), ''));
+  test('Different ways to write a card', () => is(['Chase Freedom Flex', 'freedom flex', 'FLEX', 'Chase Flex', 'Freedom Flex®', 'FreedomFlex', 'Chase Freedom Flex Mastercard', 'Flex ending in 1234'].map(t => I.matchCard(I.cleanText(t), cards)?.id), Array(8).fill('flex')));
+  test('Other cards match too', () => is(['Sapphire', 'Chase Sapphire Preferred', 'CU Visa', 'Debit'].map(named), ['sapphire', 'sapphire', 'cuvisa', 'debit']));
+  test('Unclear or unknown names are not guessed', () => is(['Chase', 'Visa', 'Sapphire Reserve', 'Freedom Unlimited', ''].map(named), [null, null, null, null, null]));
+  test('A card added later is matched', () => is(I.matchCard('Unlimited', [...cards, { id: 'new', name: 'Chase Freedom Unlimited', short: 'Unlimited', network: 'Visa' }]).id, 'new'));
+  test('Chase and credit union files start on a fitting card', () => is([CHASE, UNION, MIXED].map(t => I.guessCard(I.readBankCsv(t), cards)), ['sapphire', 'debit', '']));
+  test('No starting card when the file names one the app lacks', () => is(I.guessCard(I.readBankCsv(CHASE.replace('Memo', 'Card').replace('-14.52,', '-14.52,Sapphire Reserve')), cards), ''));
+  test('Card numbers in a Card column are not kept', () => { const f = I.readBankCsv(MIXED.replaceAll('Flex', '4111-1111-1111-1234')); return is(/\d{4}/.test(f.lines.map(l => l.cardText).join()), false); });
+  test('A duplicate without a card keeps the card you logged', () => { const s = setup({ purchases: [buy({ date: '2026-12-15', amount: 22, merchant: 'Target', card: 'sapphire' })] }); I.applyImport(I.planImport(I.readBankCsv(MIXED), '', s), s); return is(s.purchases[0].card, 'sapphire'); });
+});
+
 describe('Near you', () => {
   test('Nearest three named places, closest first, with the right type', () => is(readPlaces([
     { lat: 40.001, lon: -100, tags: { name: 'Chevron', amenity: 'fuel' } }, { lat: 40.0001, lon: -100, tags: { name: 'Bob', amenity: 'cafe' } },

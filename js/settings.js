@@ -28,11 +28,13 @@ actions.settings = () => openSheet({
 });
 
 /* ---------- cards ---------- */
-actions.card = ({ id }) => {
+// Opened from Settings, or from the import card picker with a bank type and a
+// function to run with the new card's id.
+actions.card = ({ id, csv, onAdded }) => {
   const old = id && E.cardOf(S(), id);
   openSheet({
     title: old ? old.short : 'New card', tall: true,
-    draft: old ? structuredClone(old) : { name: '', short: '', color: '#3a6b5c', network: 'Visa', unit: 'x', program: 'chase', base: 1, foreignFee: null, csv: 'bank', rates: [], promos: [] },
+    draft: old ? structuredClone(old) : { name: '', short: '', color: '#3a6b5c', network: 'Visa', unit: 'x', program: 'chase', base: 1, foreignFee: null, csv: csv || 'bank', rates: [], promos: [] },
     body: (d, sh) => `${err(sh)}<div class="list">${field('name', 'Name', d.name, 'placeholder="Card name. No numbers."')}${field('short', 'Short name', d.short)}
         ${field('base', 'Points on everything', d.base, 'inputmode="decimal"')}
         <div class="item"><label for="s-prog">Points type</label><select id="s-prog" data-bind="program">${S().programs.map(p => option(p.id, p.name, d.program)).join('')}</select></div>
@@ -63,8 +65,9 @@ actions.card = ({ id }) => {
         rates: d.rates.map(r => ({ ...r, x: points(r.x) })), promos: d.promos.map(p => ({ ...p, extra: points(p.extra) })) };
       if (c.base == null || c.rates.some(r => r.x == null) || c.promos.some(p => p.extra == null)) return sh.fail('Every rate needs a number.');
       if (c.promos.some(p => !p.start || !p.end || p.end < p.start)) return sh.fail('A promotion needs a start date and a later end date.');
-      if (old) S().cards = S().cards.map(x => (x.id === id ? c : x)); else S().cards.push({ ...c, id: E.uid() });
-      sh.close(); app.commit(); toast('Saved');
+      const newId = old ? id : E.uid();
+      if (old) S().cards = S().cards.map(x => (x.id === id ? c : x)); else S().cards.push({ ...c, id: newId });
+      sh.close(); app.commit(); onAdded?.(newId); toast('Saved');
     },
   });
 };

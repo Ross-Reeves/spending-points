@@ -1,6 +1,6 @@
 // Keeps a copy of the app on the phone so it opens without internet.
 // Change VERSION whenever any file changes, or phones keep the old copy.
-const VERSION = 'v2';
+const VERSION = 'v3';
 const FILES = ['./', 'index.html', 'styles.css', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',
   'js/app.js', 'js/core.js', 'js/data.js', 'js/engine.js', 'js/exporter.js', 'js/goals.js', 'js/import-screen.js', 'js/importer.js', 'js/near.js', 'js/settings.js', 'js/store.js', 'js/ui.js'];
 const CACHE = `spending-points-${VERSION}`;

@@ -66,8 +66,12 @@ export function readBankCsv(text) {
       category: pick(heads, /category/),
     };
     if (col.date < 0 || (col.desc < 0 && col.memo < 0) || (col.amount < 0 && col.debit < 0)) continue;
+    // A Card column holds a name to match, never a number: digits are removed below.
+    col.card = heads.findIndex(h => /^((credit|payment|which) )?card( (name|used))?$/.test(h));
     const bank = heads.includes('transaction date') && heads.includes('post date') && heads.includes('type') && col.amount >= 0 ? 'chase' : 'bank';
     const at = (r, k) => (col[k] >= 0 ? (r[col[k]] || '').trim() : '');
+    // Separate debit and credit columns are how credit unions export. Anything else could be from anywhere.
+    const guess = bank === 'chase' ? 'chase' : col.debit >= 0 && col.credit >= 0 ? 'bank' : null;
     let unreadable = 0;
     const lines = [];
     for (const r of rows.slice(i + 1)) {
@@ -83,13 +87,45 @@ export function readBankCsv(text) {
       const desc = cleanText(at(r, 'desc')), memo = cleanText(at(r, 'memo'));
       const vague = !desc || /^(point of sale|pos|withdrawal|debit|card purchase|purchase|ach|external|visa debit|check ?card)\b/i.test(desc);
       const merchant = cleanMerchant(vague && memo ? memo : desc.replace(/^(point of sale|pos|visa debit|debit card|card)?\s*(withdrawal|purchase|debit)\s*(at|-|:|\/)?\s*/i, '') || desc);
-      lines.push({ date, amount, merchant, text: `${desc} ${memo}`.trim(), kind, bankCategory: at(r, 'category') });
+      lines.push({ date, amount, merchant, text: `${desc} ${memo}`.trim(), kind, bankCategory: at(r, 'category'), cardText: cleanText(at(r, 'card')) });
     }
     // Most files show purchases as negatives. If nothing is negative, purchases are the positives.
     const flip = bank === 'bank' && lines.length > 0 && !lines.some(l => l.amount < 0);
-    return { bank, lines, flip, unreadable };
+    return { bank, guess, hasCards: lines.some(l => norm(l.cardText)), lines, flip, unreadable };
   }
   return null;
+}
+
+/* ---------- which card ---------- */
+const FILLER = new Set(['card', 'credit', 'the', 'my', 'ending', 'in', 'account', 'world', 'elite', 'signature']);
+const NETWORKS = new Set(['visa', 'mastercard', 'american', 'express', 'amex', 'discover']);
+
+// "Chase Freedom Flex", "Freedom Flex" and "Flex" are all the same card. If the
+// words could mean two cards ("Chase"), or name one that isn't here, there's no match.
+export function matchCard(text, cards) {
+  const t = norm(text);
+  if (!t) return null;
+  const only = list => (list.length === 1 ? list[0] : null);
+  const exact = cards.filter(c => norm(c.name) === t || norm(c.short) === t);
+  if (exact.length) return only(exact);
+  const words = t.split(' ').filter(w => !FILLER.has(w));
+  if (words.some(w => !NETWORKS.has(w))) {
+    const fits = more => cards.filter(c => { const own = norm(`${c.name} ${c.short} ${more ? c.network : ''}`).split(' '); return words.every(w => own.includes(w)); });
+    const byName = fits(false);
+    const hit = only(byName.length ? byName : fits(true));
+    if (hit || byName.length) return hit;
+  }
+  const joined = words.join('');
+  return joined.length >= 6 ? only(cards.filter(c => norm(c.name).replace(/ /g, '').endsWith(joined))) : null;
+}
+
+// A starting choice for the picker. It never limits which cards can be picked.
+export function guessCard(file, cards) {
+  // A card name that isn't in the app needs a person to decide.
+  if (!file.guess || file.lines.some(l => norm(l.cardText) && !matchCard(l.cardText, cards))) return '';
+  const fits = cards.filter(c => (file.guess === 'chase' ? c.csv === 'chase' : c.csv !== 'chase'));
+  // Debit and credit columns mean a checking account, so prefer the debit card.
+  return ((file.guess === 'bank' && fits.find(c => /\b(debit|checking)\b/.test(norm(`${c.name} ${c.short}`)))) || fits[0])?.id || '';
 }
 
 /* ---------- sorting lines into buy / skip / duplicate ---------- */
@@ -127,20 +163,23 @@ const CHASE_TYPES = { 'food and drink': 'dining', groceries: 'grocery', gas: 'ga
 
 export const importKey = l => `${l.date}|${Math.abs(l.amount).toFixed(2)}|${norm(l.text || l.merchant)}`;
 
-export function planImport(file, cardId, state, flip = file.flip) {
+// Each line keeps the card named in its own Card column. cardId fills in the
+// rest, or replaces every one when useOne is on.
+export function planImport(file, cardId, state, flip = file.flip, useOne = false) {
   const plan = { ready: [], duplicates: [], already: [], skipped: [] };
   const seen = new Map();
   for (const p of state.purchases) if (p.importKey) seen.set(p.importKey, (seen.get(p.importKey) || 0) + 1);
   const claimed = new Set();
   const open = [];
   for (const line of file.lines) {
+    const own = useOne ? null : matchCard(line.cardText, state.cards);
     const reason = skipReason(line, file.bank, flip);
     const rule = findStore(`${line.merchant} ${line.text}`, state);
     const chaseType = CHASE_TYPES[norm(line.bankCategory)];
     const type = rule?.cat || chaseType || 'other';
     const row = {
       id: uid(), importKey: importKey(line), date: line.date, amount: Math.abs(line.amount), merchant: rule && !rule.learned ? rule.name : line.merchant || 'Unknown',
-      note: '', type, budget: rule || chaseType ? budgetFor(type, rule, state) : null, card: cardId, reimbursed: false, business: false, source: 'csv',
+      note: '', type, budget: rule || chaseType ? budgetFor(type, rule, state) : null, card: own?.id || cardId || '', reimbursed: false, business: false, source: 'csv',
     };
     if (reason) { plan.skipped.push({ row, reason, take: false }); continue; }
     if (seen.get(row.importKey) > 0) { seen.set(row.importKey, seen.get(row.importKey) - 1); plan.already.push(row); continue; }
@@ -168,11 +207,13 @@ export function planImport(file, cardId, state, flip = file.flip) {
   return plan;
 }
 
+export const toAdd = plan => [...plan.ready, ...plan.duplicates.filter(d => d.take).map(d => d.row), ...plan.skipped.filter(s => s.take).map(s => s.row)];
+
 export function applyImport(plan, state) {
-  const add = [...plan.ready, ...plan.duplicates.filter(d => d.take).map(d => d.row), ...plan.skipped.filter(s => s.take).map(s => s.row)];
+  const add = toAdd(plan);
   for (const d of plan.duplicates) if (!d.take) {
     const p = state.purchases.find(x => x.id === d.existing.id);
-    if (p) { p.importKey = d.row.importKey; p.card = d.row.card; if (!p.merchant) p.merchant = d.row.merchant; }
+    if (p) { p.importKey = d.row.importKey; if (d.row.card) p.card = d.row.card; if (!p.merchant) p.merchant = d.row.merchant; }
   }
   state.purchases.push(...add);
   return add;
