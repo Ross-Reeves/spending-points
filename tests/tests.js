@@ -106,6 +106,9 @@ describe('Budget rings', () => {
 });
 
 const choose = (plan, choice) => plan.duplicates.forEach(d => { d.choice = choice; });
+// Answers "Decide after import" for every category name, then anything in own.
+const answers = (file, own = {}) => new Map([...file.lines.map(l => [l.category.toLowerCase().replace(/\s+/g, ''), I.LATER]), ...Object.entries(own)]);
+const planAll = (file, card, s, own) => I.planImport(file, card, s, file.flip, false, answers(file, own));
 const CHASE = `Transaction Date,Post Date,Description,Category,Type,Amount,Memo
 12/11/2026,12/12/2026,CAFE RIO 0042,Food & Drink,Sale,-14.52,
 12/14/2026,12/15/2026,HARMONS GROCERY,Groceries,Sale,-61.10,
@@ -125,7 +128,7 @@ describe('Bank CSV import', () => {
   test('Spots each bank', () => is([I.readBankCsv(CHASE).bank, I.readBankCsv(UNION).bank], ['chase', 'bank']));
   test('Skips the one already logged by hand', () => {
     const s = setup({ purchases: [buy({ date: '2026-12-10', amount: 14.52, merchant: 'cafe rio', type: 'dining', budget: 'eat' })] });
-    const plan = I.planImport(I.readBankCsv(CHASE), 'flex', s); choose(plan, 'skip'); const { added } = I.applyImport(plan, s);
+    const plan = planAll(I.readBankCsv(CHASE), 'flex', s); choose(plan, 'skip'); const { added } = I.applyImport(plan, s);
     return is([plan.duplicates.length, added.map(p => p.merchant), s.purchases.filter(p => p.amount === 14.52).length], [1, ['Harmons', "ZED'S WIDGETS, LLC", 'Amazon'], 1]);
   });
   test('4 days apart is not a duplicate', () => is(I.planImport(I.readBankCsv(CHASE), 'flex', setup({ purchases: [buy({ date: '2026-12-07', amount: 14.52, merchant: 'Cafe Rio' })] })).duplicates.length, 0));
@@ -135,14 +138,14 @@ describe('Bank CSV import', () => {
     const plan = I.planImport(I.readBankCsv(CHASE.replace('12/14/2026', '12/11/2026,12/12/2026,CAFE RIO 0042,Food & Drink,Sale,-14.52,\n12/14/2026')), 'flex', s);
     return is([plan.duplicates.length, plan.ready.filter(r => r.merchant === 'Cafe Rio').length], [1, 1]);
   });
-  test('Importing the same file twice shows every line as a duplicate', () => { const s = setup(); const f = I.readBankCsv(CHASE); I.applyImport(I.planImport(f, 'flex', s), s); const again = I.planImport(f, 'flex', s); choose(again, 'skip'); I.applyImport(again, s); return is([again.ready.length, again.duplicates.length, s.purchases.length], [0, 4, 4]); });
+  test('Importing the same file twice shows every line as a duplicate', () => { const s = setup(); const f = I.readBankCsv(CHASE); I.applyImport(planAll(f, 'flex', s), s); const again = I.planImport(f, 'flex', s); choose(again, 'skip'); I.applyImport(again, s); return is([again.ready.length, again.duplicates.length, s.purchases.length], [0, 4, 4]); });
   test('Skips payments; a return comes in as a refund', () => { const p = I.planImport(I.readBankCsv(CHASE), 'flex', setup()); return is([p.skipped.map(x => x.reason), p.ready.at(-1).amount], [['Card payment'], -9.99]); });
   test('Skips transfers, card payments and deposits; keeps Venmo', () => { const p = I.planImport(I.readBankCsv(UNION), 'debit', setup()); return is([p.ready.map(r => r.merchant), p.skipped.map(x => x.reason), p.ready.every(r => r.card === 'debit')], [['Swig', 'Venmo'], ['Transfer', 'Card payment', 'Money in'], true]); });
   test('No account or reference numbers are kept', () => is(/\d{4,}/.test(JSON.stringify(I.readBankCsv(UNION).lines).replace(/2026/g, '')), false));
   test('Unknown stores wait for a category, then are remembered', () => {
-    const s = setup(); I.applyImport(I.planImport(I.readBankCsv(CHASE), 'flex', s), s);
-    const p = E.uncategorized(s)[0]; const before = p.merchant; p.budget = 'fun'; p.type = 'online'; I.learnStore(s, p);
-    const next = I.planImport(I.readBankCsv(CHASE.replaceAll('12/15/2026', '12/25/2026')), 'flex', s).ready.find(r => /ZED/.test(r.merchant));
+    const s = setup(), blank = t => I.readBankCsv(t.replaceAll('Shopping', '')); I.applyImport(planAll(blank(CHASE), 'flex', s), s);
+    const p = E.uncategorized(s).find(x => /ZED/.test(x.merchant)); const before = p.merchant; p.budget = 'fun'; p.type = 'online'; I.learnStore(s, p);
+    const next = planAll(blank(CHASE.replaceAll('12/15/2026', '12/25/2026')), 'flex', s).ready.find(r => /ZED/.test(r.merchant));
     return is([before, next.budget, next.type], ["ZED'S WIDGETS, LLC", 'fun', 'online']);
   });
   test('A file that is not a bank CSV is refused', () => is(I.readBankCsv('a,b\n1,2'), null));
@@ -188,7 +191,7 @@ const OWN = `Date,Merchant,Amount,Card,Category,Reimbursed,Business,Note
 `;
 describe('Duplicates: Skip, Replace, Add anyway', () => {
   const logged = o => buy({ id: 'old', date: '2026-12-03', amount: 14.52, merchant: 'cafe', budget: 'eat', type: 'dining', note: 'mine', ...o });
-  const run = (choice, o, text = OWN) => { const s = setup({ purchases: [logged(o)] }), plan = I.planImport(I.readBankCsv(text), 'flex', s); choose(plan, choice); return { s, plan, done: I.applyImport(plan, s), old: s.purchases.find(p => p.id === 'old') }; };
+  const run = (choice, o, text = OWN) => { const s = setup({ purchases: [logged(o)] }), plan = planAll(I.readBankCsv(text), 'flex', s); choose(plan, choice); return { s, plan, done: I.applyImport(plan, s), old: s.purchases.find(p => p.id === 'old') }; };
   const count = o => I.planImport(I.readBankCsv(OWN), 'flex', setup({ purchases: [logged(o)] })).duplicates.length;
   test('Needs the same card, the same amount and 3 days or less', () => is([count({}), count({ card: 'sapphire' }), count({ amount: 14.53 }), count({ date: '2026-12-04' }), count({ date: '2026-12-05' }), count({ date: '2026-11-28' }), count({ date: '2026-11-27' })], [1, 0, 0, 1, 0, 1, 0]));
   test('Nothing is chosen for you, and import waits', () => { const s = setup({ purchases: [logged()] }), p = I.planImport(I.readBankCsv(OWN), 'flex', s); try { I.applyImport(p, s); } catch { return is([p.duplicates[0].choice, s.purchases.length], [null, 1]); } throw new Error('It imported'); });
@@ -196,17 +199,27 @@ describe('Duplicates: Skip, Replace, Add anyway', () => {
   test('Replace takes the date, merchant, category, reimbursed and note from the file', () => { const { old, s } = run('replace'); return is([old.date, old.merchant, old.budget, old.reimbursed, old.note, s.purchases.filter(p => p.amount === 14.52).length], ['2026-12-01', 'Cafe Rio', 'gift', true, 'Lunch 20261201', 1]); });
   test('Add anyway keeps both', () => is(run('add').s.purchases.filter(p => p.amount === 14.52).map(p => p.budget), ['eat', 'gift']));
   test('Replace keeps your category, reimbursed and note when the file has no such columns', () => { const { old } = run('replace', { date: '2026-12-10', budget: 'gift', reimbursed: true, business: true }, CHASE); return is([old.date, old.merchant, old.budget, old.reimbursed, old.business, old.note], ['2026-12-11', 'Cafe Rio', 'gift', true, true, 'mine']); });
+  test('Store names never matter: the closest date pairs first', () => { const s = setup({ purchases: [logged({ id: 'far', date: '2026-12-03', merchant: 'Cafe Rio' }), logged({ id: 'near', date: '2026-12-02', merchant: 'ZZ TOTALLY OTHER' })] }); return is(I.planImport(I.readBankCsv(OWN), 'flex', s).duplicates.map(d => d.existing.id), ['near']); });
+  test('Skipped duplicates need no category answer', () => { const s = setup(), f = I.readBankCsv(OWN); I.applyImport(planAll(f, 'flex', s), s); const p = I.planImport(f, 'flex', s), before = I.categoryQuestions(p).length; choose(p, 'skip'); return is([before, I.categoryQuestions(p).length], [1, 0]); });
   test('Undo puts everything back', () => { const { s, done } = run('replace'); I.undoImport(done, s); return is([s.purchases, s.budgets.map(b => b.id)], [[logged()], setup().budgets.map(b => b.id)]); });
   test('A refund is not a duplicate of the purchase', () => is(I.planImport(I.readBankCsv(OWN), 'flex', setup({ purchases: [logged({ amount: 30, date: '2026-12-02' })] })).duplicates.map(d => d.row.amount), [30]));
 });
 describe("The file's own columns, refunds and store rules", () => {
-  const s = setup(), file = I.readBankCsv(OWN), plan = I.planImport(file, 'flex', s), row = i => plan.ready[i];
-  test('Category, Reimbursed, Business and Note are used exactly', () => is([row(0), row(1), row(3)].map(r => [r.budget, r.reimbursed, r.business, r.note]), [['gift', true, false, 'Lunch 20261201'], ['eat', false, true, ''], ['file-family-trips', false, true, '']]));
+  const s = setup(), file = I.readBankCsv(OWN), plan = planAll(file, 'flex', s, { familytrips: 'fun' }), row = i => plan.ready[i];
+  test('Category, Reimbursed, Business and Note are used exactly', () => is([row(0), row(1), row(3)].map(r => [r.budget, r.reimbursed, r.business, r.note]), [['gift', true, false, 'Lunch 20261201'], ['eat', false, true, ''], ['fun', false, true, '']]));
   test('An empty Category falls back to the store', () => is(row(4).budget, 'eat'));
-  test('A new category is added, unless turned off', () => { const c = structuredClone(s); const d = I.applyImport(I.planImport(file, 'flex', c), c); return is([d.newBudgets.map(b => b.name), c.budgets.at(-1).name, I.planImport(file, 'flex', s, true, false, false).ready[3].budget], [['Family trips'], 'Family trips', null]); });
-  test("Chase's own category words never become budget categories", () => is(I.planImport(I.readBankCsv(CHASE), 'flex', s).newBudgets, []));
-  test('Longer category names in the app still match', () => { const c = setup(); c.budgets.find(b => b.id === 'invest').name = 'Self-investing (books, courses)'; return is(['Self-investing', 'Groceries', 'self-investing (books, courses)'].map(n => I.planImport(I.readBankCsv(`Date,Merchant,Amount,Category\n12/01/2026,Zed,5,"${n}"`), 'flex', c).ready[0].budget), ['invest', 'home', 'invest']); });
-  test('Negative amounts are refunds and lower the ring', () => { const c = setup(); I.applyImport(I.planImport(file, 'flex', c), c); return is([row(2).amount, E.spentIn(c, 'eat', '2026-12'), E.ringStatus(-5, 100).fill], [-30, 5.25, 0]); });
+  const one = (name, c = setup(), own) => { const f = I.readBankCsv(`Date,Merchant,Amount,Category\n12/01/2026,Chevron,5,"${name}"`); return I.planImport(f, 'flex', c, f.flip, false, new Map(Object.entries(own || {}))); };
+  const refused = (p, c) => { try { I.applyImport(p, c); return false; } catch { return c.purchases.length === 0; } };
+  test('Categories match when only capitals and spaces differ', () => is(['eating out', 'EATINGOUT', ' Eating  Out ', 'groceries/household'].map(n => one(n).ready[0].budget), ['eat', 'eat', 'eat', 'home']));
+  test('Close names are asked about, not guessed, and import waits', () => is(['Groceries', 'Eating-out', 'Dining', 'Uncategorized'].map(n => { const c = setup(), p = one(n, c); return [p.ready[0].budget, I.categoryQuestions(p).map(u => u.name).join(), refused(p, c)]; }), ['Groceries', 'Eating-out', 'Dining', 'Uncategorized'].map(n => [null, n, true])));
+  test("Chase's words are asked about too, unless you have that category", () => is(I.categoryQuestions(I.planImport(I.readBankCsv(CHASE), 'flex', setup())).map(u => [u.name, u.count]), [['Food & Drink', 1], ['Groceries', 1], ['Shopping', 2]]));
+  test('Removed categories are not used, and two with one name are asked about', () => { const a = setup(), b = setup(); a.budgets[0].archived = true; b.budgets.push({ ...b.budgets[0], id: 'twin' }); return is([a, b].map(c => one('Eating out', c).ready[0].budget), [null, null]); });
+  test('Your answer is used, or the name is added as new, or it waits', () => is(['gift', I.ADD_NEW, I.LATER].map(v => { const c = setup(), d = I.applyImport(one('Family Trips', c, { familytrips: v }), c); return [c.budgets.find(b => b.id === c.purchases[0].budget)?.name || null, d.newBudgets.length]; }), [['Gifting', 0], ['Family Trips', 1], [null, 0]]));
+  test('Adding a name again after a rename makes a separate category', () => { const c = setup(); I.applyImport(one('Trips', c, { trips: I.ADD_NEW }), c); c.budgets.at(-1).name = 'Renamed'; c.purchases = []; I.applyImport(one('Trips', c, { trips: I.ADD_NEW }), c); return is([new Set(c.budgets.map(b => b.id)).size === c.budgets.length, c.budgets.at(-1).name], [true, 'Trips']); });
+  test('Notes are kept exactly, long numbers too', () => is(I.readBankCsv('Date,Merchant,Amount,Note\n12/01/2026,Zed,5,"Order 112-1234567-1234567, gift"').lines[0].note, 'Order 112-1234567-1234567, gift'));
+  test('A list with your own columns takes negatives as refunds, even when most are', () => { const f = I.readBankCsv('Date,Merchant,Amount,Reimbursed\n12/01/2026,A,5,\n12/01/2026,B,-6,\n12/01/2026,C,\u22127,'); return is(I.planImport(f, 'flex', setup()).ready.map(r => r.amount), [5, -6, -7]); });
+  test("Chase's layout with positive purchases takes negatives as refunds", () => { const f = I.readBankCsv('Transaction Date,Post Date,Description,Type,Amount\n12/01/2026,12/01/2026,A,Sale,5\n12/01/2026,12/01/2026,B,Sale,6\n12/01/2026,12/01/2026,C,Adjustment,-7\n12/01/2026,12/01/2026,D,Payment,-9'), p = I.planImport(f, 'flex', setup()); return is([p.ready.map(r => r.amount), p.skipped.length], [[5, 6, -7], 1]); });
+  test('Negative amounts are refunds and lower the ring', () => { const c = setup(); I.applyImport(planAll(file, 'flex', c), c); return is([row(2).amount, E.spentIn(c, 'eat', '2026-12'), E.ringStatus(-5, 100).fill], [-30, 5.25, 0]); });
   test('A refund gives back Flex cap room', () => { const c = setup({ purchases: [buy({ amount: 50, merchant: 'Harmons', type: 'grocery' }), buy({ amount: -20, merchant: 'Harmons', type: 'grocery' })] }); return is(E.capUsed(c, c.cards[1], c.quarters[0]), 30); });
   test('A card payment in that list is still skipped', () => is(plan.skipped.map(x => x.reason), ['Card payment']));
   test('Bank files with negative purchases still read correctly', () => is([CHASE, UNION, MIXED].map(t => I.readBankCsv(t).flip), [false, false, false]));
@@ -233,6 +246,12 @@ describe('Goals', () => {
   test('On track and behind', () => is([E.goalStatus(goal(), '2026-07-01').badge, E.goalStatus(goal(), '2026-10-01').badge], ['on', 'behind']));
   test('No date: no monthly amount', () => is(E.goalStatus(goal({ date: null })).monthly, null));
   test('Warns when a bucket is short', () => { const s = setup(); s.buckets = [{ id: 'b', name: 'Wants', deposit: 50 }]; s.goals = [goal()]; return is(E.goalsOverview(s, '2026-07-02').rows[0].short, 49.8); });
+});
+
+describe('Clear purchases', () => {
+  const make = () => setup({ purchases: ['2026-11-30', '2026-12-01', '2026-12-15', '2026-12-31', '2027-01-01'].map(date => buy({ date, reimbursed: date === '2026-12-15' })) });
+  test('Deletes both end dates and everything between, nothing else', () => { const s = make(), gone = E.clearRange(s, '2026-12-01', '2026-12-31'); return is([gone.length, s.purchases.map(p => p.date), s.budgets.length], [3, ['2026-11-30', '2027-01-01'], setup().budgets.length]); });
+  test('Missing or backwards dates delete nothing', () => { const s = make(); return is([['', '2026-12-31'], ['2026-12-01', ''], ['2026-12-31', '2026-12-01']].map(([a, b]) => E.clearRange(s, a, b).length), [0, 0, 0]); });
 });
 
 describe('Exports and backup', () => {

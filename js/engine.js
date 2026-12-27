@@ -232,6 +232,13 @@ export function limitIn(budget, month) {
 }
 
 export const inMonth = (state, month) => state.purchases.filter(p => monthOf(p.date) === month);
+// Both ends count. Refunds and reimbursed purchases are included.
+export const inRange = (state, from, to) => (from && to ? state.purchases.filter(p => p.date >= from && p.date <= to) : []);
+export function clearRange(state, from, to) {
+  const gone = inRange(state, from, to), ids = new Set(gone.map(p => p.id));
+  state.purchases = state.purchases.filter(p => !ids.has(p.id));
+  return gone;
+}
 export const countsToBudget = p => !p.reimbursed;
 // Refunds and reimbursed purchases stay out of lists. Refunds still lower what was spent.
 export const isHidden = p => p.amount < 0 || !!p.reimbursed;

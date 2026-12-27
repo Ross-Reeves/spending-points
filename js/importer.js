@@ -38,7 +38,7 @@ export function readDate(s) {
 export function readAmount(s) {
   s = String(s || '').trim();
   if (!s) return null;
-  const negative = /^\(.*\)$/.test(s) || /-/.test(s);
+  const negative = /^\(.*\)$/.test(s) || /[-\u2212\u2013]/.test(s);
   const n = parseFloat(s.replace(/[^0-9.]/g, ''));
   return Number.isFinite(n) ? cents(negative ? -n : n) : null;
 }
@@ -49,10 +49,8 @@ export const cleanText = s => String(s || '')
 
 const cleanMerchant = s => cleanText(s).replace(/^(sq|tst|sp|pp|paypal|py|dd)\s*\*\s*/i, '').replace(/[\s#*-]+$/, '').trim();
 
-// A note is kept as written, except for anything as long as a card number.
-const cleanNote = s => String(s || '').replace(/\d(?:[ -]?\d){11,}/g, '').trim();
 // Any mark counts as yes, unless it says no.
-const saysYes = s => { const t = String(s || '').trim(); return !!t && !/^(n|no|none|false|f|0|0\.00|off|n\/a|na|-+|–|—|✗|✘|❌|not .*)$/i.test(t); };
+const saysYes = s => { const t = String(s || '').trim(); return !!t && !/^(n|no|none|false|f|0|0\.00|off|n\/a|na|personal|-+|–|—|✗|✘|❌|not .*)$/i.test(t); };
 
 const PRIVATE = /\b(account|acct|card|routing|member|number|balance|check|suffix)\b/;
 const pick = (heads, ...tests) => { for (const t of tests) { const i = heads.findIndex(h => t.test(h) && !PRIVATE.test(h)); if (i >= 0) return i; } return -1; };
@@ -98,13 +96,16 @@ export function readBankCsv(text) {
       const vague = !desc || /^(point of sale|pos|withdrawal|debit|card purchase|purchase|ach|external|visa debit|check ?card)\b/i.test(desc);
       const merchant = cleanMerchant(vague && memo ? memo : desc.replace(/^(point of sale|pos|visa debit|debit card|card)?\s*(withdrawal|purchase|debit)\s*(at|-|:|\/)?\s*/i, '') || desc);
       lines.push({ date, amount, merchant, text: `${desc} ${memo}`.trim(), kind, category: at(r, 'category'), cardText: cleanText(at(r, 'card')),
-        reimbursed: saysYes(at(r, 'reimbursed')), business: saysYes(at(r, 'business')), note: cleanNote(at(r, 'note')) });
+        reimbursed: saysYes(at(r, 'reimbursed')), business: saysYes(at(r, 'business')), note: at(r, 'note') });
     }
     // Banks usually show purchases as negatives. In a list where they are the positives, a negative is a refund.
     const has = { category: col.category >= 0, reimbursed: col.reimbursed >= 0, business: col.business >= 0, note: col.note >= 0 && col.note !== col.memo };
     const up = lines.filter(l => l.amount > 0).length, down = lines.filter(l => l.amount < 0).length;
     const ownList = has.reimbursed || has.business || has.note, account = heads.some(h => /\bbalance\b/.test(h));
-    const flip = bank === 'bank' && col.amount >= 0 && !typed && up > 0 && (!down || (!account && (up > down || (up === down && ownList))));
+    // In a list with your own columns, a negative is always a refund. Chase's Sale lines show which way that file goes.
+    const sales = lines.filter(l => /^sale/i.test(l.kind));
+    const flip = bank === 'chase' ? sales.filter(l => l.amount > 0).length > sales.length / 2
+      : col.amount >= 0 && !typed && (account ? up > 0 && !down : ownList || up > down);
     return { bank, guess, has, hasCards: lines.some(l => norm(l.cardText)), lines, flip, unreadable };
   }
   return null;
@@ -155,7 +156,7 @@ export function skipReason(line, bank, flip) {
   if (bank === 'chase') {
     if (/^payment/i.test(line.kind)) return 'Card payment';
     if (/^(return|refund)/i.test(line.kind)) return null;
-    return spend ? null : 'Credit';
+    return spend || flip ? null : 'Credit';
   }
   if (!spend && !flip) return /refund|return|reversal/.test(t) ? 'Refund' : 'Money in';
   if (/\b(venmo|zelle|cash app)\b/.test(t)) return null;
@@ -170,55 +171,35 @@ const signed = (line, flip, reason) => {
   return cents(spend || reason === 'Card payment' ? Math.abs(line.amount) : -Math.abs(line.amount));
 };
 
-const DULL = new Set(['the', 'and', 'store', 'market', 'shop', 'com', 'www', 'inc', 'llc', 'purchase', 'online', 'food', 'station', 'restaurant', 'grill']);
-export function similar(a, b, state) {
-  const x = norm(a), y = norm(b);
-  if (!x || !y) return false;
-  const sx = findStore(a, state), sy = findStore(b, state);
-  if (sx && sy) return norm(sx.name) === norm(sy.name);
-  const jx = x.replace(/ /g, ''), jy = y.replace(/ /g, '');
-  if (Math.min(jx.length, jy.length) >= 4 && (jx.includes(jy) || jy.includes(jx))) return true;
-  // Compare on the first real word: statements end with a city, which proves nothing.
-  const first = s => s.split(' ').find(w => w.length >= 4 && !DULL.has(w));
-  return (!!first(x) && y.split(' ').includes(first(x))) || (!!first(y) && x.split(' ').includes(first(y)));
-}
-
 // Chase's own category says how the store was coded, so it is a good second opinion.
 const CHASE_TYPES = { 'food and drink': 'dining', groceries: 'grocery', gas: 'gas', travel: 'travel' };
 
-export const importKey = l => `${l.date}|${Math.abs(l.amount).toFixed(2)}|${norm(l.text || l.merchant)}`;
-
-// Chase's own words describe the store. They aren't budget categories to add.
-const CHASE_WORDS = new Set(['food and drink', 'groceries', 'gas', 'travel', 'shopping', 'entertainment', 'bills and utilities', 'health and wellness', 'home', 'personal', 'professional services', 'automotive', 'education', 'gifts and donations', 'fees and adjustments', 'miscellaneous']);
-const plainName = s => norm(String(s || '').replace(/\([^)]*\)/g, ' '));
-
-// Finds the budget category a file names. "Self-investing" also fits
-// "Self-investing (books, courses)", and "Groceries" fits "Groceries / household".
+// Category names match when only capitals and spaces differ. Anything else is asked about.
+const nameKey = s => String(s || '').toLowerCase().replace(/\s+/g, '');
 function namedBudget(text, state) {
-  const t = norm(text), plain = plainName(text), list = state.budgets.filter(b => !b.archived);
-  const exact = list.find(b => norm(b.name) === t) || state.budgets.find(b => norm(b.name) === t);
-  if (exact || !plain) return exact || null;
-  const same = list.filter(b => plainName(b.name) === plain);
-  const close = same.length ? same : list.filter(b => plainName(b.name).startsWith(plain + ' '));
-  return close.length === 1 ? close[0] : null;
+  const hits = state.budgets.filter(b => !b.archived && nameKey(b.name) === nameKey(text));
+  return hits.length === 1 ? hits[0] : null;
 }
+// Answers besides a category id.
+export const ADD_NEW = '+new', LATER = '+later';
 
 // Each line keeps the card named in its own Card column. cardId fills in the
-// rest, or replaces every one when useOne is on. Category names the app doesn't
-// have are added on import unless addCategories is off.
-export function planImport(file, cardId, state, flip = file.flip, useOne = false, addCategories = true) {
-  const plan = { ready: [], duplicates: [], skipped: [], newBudgets: [], unknownCategories: [] };
+// rest, or replaces every one when useOne is on. picks holds the answers for
+// category names the app doesn't have: name key -> category id, ADD_NEW or LATER.
+export function planImport(file, cardId, state, flip = file.flip, useOne = false, picks = new Map()) {
+  const plan = { ready: [], duplicates: [], skipped: [], newBudgets: [], unknown: [] };
   const propose = (id, name) => { if (!plan.newBudgets.some(b => b.id === id)) plan.newBudgets.push({ id, name }); return id; };
   const other = () => (state.budgets.find(b => b.id === 'other') || namedBudget('Other', state))?.id || propose('other', 'Other');
-  const fromFile = text => {
-    const t = norm(text);
-    if (!t || /^(needs category|uncategorized|none|n a)$/.test(t)) return null;
+  const newId = key => { let id = `file-${key}`; while (state.budgets.some(b => b.id === id)) id += '-2'; return id; };
+  const fromFile = (text, row) => {
+    const key = nameKey(text);
+    if (!key) return null;
     const known = namedBudget(text, state);
-    if (file.bank === 'chase' && CHASE_WORDS.has(t) && norm(known?.name) !== t) return null;
     if (known) return known.id;
-    if (t === 'other') return other();
-    if (!plan.unknownCategories.some(x => norm(x) === t)) plan.unknownCategories.push(text.trim());
-    return addCategories ? propose(`file-${t.replace(/ /g, '-')}`, text.trim()) : null;
+    let u = plan.unknown.find(x => x.key === key);
+    if (!u) plan.unknown.push(u = { key, name: text.trim(), pick: picks.get(key) || '', rows: [] });
+    u.rows.push(row);
+    return u.pick === ADD_NEW ? propose(newId(key), u.name) : u.pick === LATER ? null : u.pick || null;
   };
   const open = [];
   file.lines.forEach((line, n) => {
@@ -226,27 +207,27 @@ export function planImport(file, cardId, state, flip = file.flip, useOne = false
     const reason = skipReason(line, file.bank, flip);
     const rule = findStore(`${line.merchant} ${line.text}`, state);
     const chaseType = CHASE_TYPES[norm(line.category)];
-    const named = reason ? null : fromFile(line.category);
+    const row = {};
+    const named = fromFile(line.category, row);
     const type = rule?.cat || chaseType || (named !== 'home' && TYPE_FOR[named]) || 'other';
-    const auto = rule?.budget === 'other' ? (reason ? null : other()) : rule || chaseType ? budgetFor(type, rule, state) : null;
-    const row = {
-      id: uid(), importKey: importKey(line), date: line.date, amount: signed(line, flip, reason), merchant: rule && !rule.learned && !rule.keepName ? rule.name : line.merchant || 'Unknown',
+    // The store decides only when the file gives no category at all.
+    const auto = nameKey(line.category) || !rule ? null : rule.budget === 'other' ? (reason ? null : other()) : budgetFor(type, rule, state);
+    Object.assign(row, {
+      id: uid(), date: line.date, amount: signed(line, flip, reason), merchant: rule && !rule.learned && !rule.keepName ? rule.name : line.merchant || 'Unknown',
       note: line.note, type, budget: named || auto, card: own?.id || cardId || '', reimbursed: line.reimbursed, business: line.business, source: 'csv',
-    };
+    });
     if (reason) plan.skipped.push({ n, row, reason, take: false });
-    else open.push({ n, row, line, given: { ...file.has, category: !!named } });
+    else open.push({ n, row, given: { ...file.has, category: !!named } });
   });
-  // Same card, same amount, within 3 days. Pair the surest ones first, so one
-  // saved purchase can't hide two lines in the file.
+  // Same card, same amount, within 3 days. Store names are ignored, since banks
+  // spell them differently. The closest dates pair first, and one saved purchase
+  // can't hide two lines in the file.
   const pairs = [];
   for (const o of open) for (const p of state.purchases) {
     const gap = Math.abs(dayGap(p.date, o.row.date));
-    if (p.card !== o.row.card || Math.abs(p.amount - o.row.amount) > 0.004 || gap > 3) continue;
-    const name = p.merchant || p.note;
-    const same = similar(name, `${o.row.merchant} ${o.line.text}`, state) || similar(name, o.row.merchant, state);
-    pairs.push({ o, p, score: gap + (p.importKey === o.row.importKey ? -10 : same ? 0 : name ? 20 : 10) });
+    if (p.card === o.row.card && Math.abs(p.amount - o.row.amount) < 0.005 && gap <= 3) pairs.push({ o, p, gap });
   }
-  pairs.sort((a, b) => a.score - b.score);
+  pairs.sort((a, b) => a.gap - b.gap);
   const claimed = new Set();
   for (const x of pairs) {
     if (x.o.match || claimed.has(x.p.id)) continue;
@@ -264,7 +245,7 @@ export function planImport(file, cardId, state, flip = file.flip, useOne = false
 export function replaced(existing, row, given, state) {
   const keepBudget = !given.category && state.budgets.some(b => b.id === existing.budget);
   return {
-    ...existing, date: row.date, amount: row.amount, card: row.card, importKey: row.importKey, source: 'csv',
+    ...existing, date: row.date, amount: row.amount, card: row.card, source: 'csv',
     merchant: row.merchant === 'Unknown' ? existing.merchant : row.merchant,
     budget: keepBudget ? existing.budget : row.budget,
     type: keepBudget || row.budget === existing.budget ? existing.type : row.type,
@@ -275,10 +256,16 @@ export function replaced(existing, row, given, state) {
 }
 
 export const undecided = plan => plan.duplicates.filter(d => !d.choice).length;
+// Category names that still matter: lines that won't be imported don't need an answer.
+export function categoryQuestions(plan) {
+  const out = new Set([...plan.skipped.filter(s => !s.take), ...plan.duplicates.filter(d => d.choice === 'skip')].map(x => x.row));
+  return plan.unknown.map((u, i) => ({ ...u, i, count: u.rows.filter(r => !out.has(r)).length })).filter(u => u.count);
+}
 export const toAdd = plan => [...plan.ready, ...plan.duplicates.filter(d => d.choice === 'add').map(d => d.row), ...plan.skipped.filter(s => s.take).map(s => s.row)];
 
 export function applyImport(plan, state) {
   if (undecided(plan)) throw new Error('Some duplicates still need a choice.');
+  if (categoryQuestions(plan).some(u => !u.pick)) throw new Error('Some categories still need a choice.');
   const added = toAdd(plan), before = [], changed = [];
   for (const d of plan.duplicates) if (d.choice === 'replace') {
     const i = state.purchases.findIndex(p => p.id === d.existing.id);

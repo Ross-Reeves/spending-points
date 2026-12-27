@@ -20,7 +20,7 @@ actions.settings = () => openSheet({
         ${row('card', 'Add a card')}${s.cards.some(c => c.rotating) ? row('quarters', 'Quarterly 5% categories', E.quarterNotice(s) ? 'Needs an update' : 'Up to date') : ''}${row('values', 'Point values')}</div>
       <div class="section"><h3>Budget and goals</h3></div><div class="list">${row('budgets', 'Budget categories', s.budgets.filter(b => !b.archived).length)}${row('buckets', 'Savings buckets', s.buckets.length)}${row('rules', 'Stores and keywords')}</div>
       <div class="section"><h3>Exports</h3></div><div class="list">${row('exportMonth', 'Monthly summary')}${row('exportBusiness', 'Business purchases for taxes')}</div>
-      <div class="section"><h3>Your data</h3></div><div class="list">${row('backup', 'Save a backup', s.lastBackup ? `Last: ${s.lastBackup}` : 'Never')}${row('importFile', 'Import settings or a backup')}</div>
+      <div class="section"><h3>Your data</h3></div><div class="list">${row('backup', 'Save a backup', s.lastBackup ? `Last: ${s.lastBackup}` : 'Never')}${row('importFile', 'Import settings or a backup')}${row('clearPurchases', 'Clear purchases')}</div>
       <p class="hint">Your data stays on this phone. If you delete the app, it's gone, so save a backup to Files each month.</p>
       <div class="list"><label class="item"><span class="grow">Suggest nearby stores<br><span class="small soft">Sends your rough location to a public OpenStreetMap server.</span></span><input type="checkbox" class="sw" data-bind="nearby" ${s.nearby ? 'checked' : ''}></label></div>`;
   },
@@ -187,9 +187,39 @@ actions.exportBusiness = () => {
     acts: { share: (_, sh) => shareFiles([{ name: `business-${sh.draft.year}.csv`, text: businessCsv(S(), sh.draft.year).csv, type: 'text/csv' }], `Business ${sh.draft.year}`) },
   });
 };
-actions.backup = async () => {
-  const ok = await shareFiles([{ name: `spending-points-backup-${E.today()}.json`, text: backupJson(S()), type: 'application/json' }], 'Spending & Points backup');
+async function saveBackup(suffix = '') {
+  const ok = await shareFiles([{ name: `spending-points-backup-${E.today()}${suffix}.json`, text: backupJson(S()), type: 'application/json' }], 'Spending & Points backup');
   if (ok) { S().lastBackup = E.today(); app.commit(); }
+  return ok;
+}
+actions.backup = () => saveBackup();
+
+// The backup goes first, and nothing is deleted if it's canceled.
+actions.clearPurchases = () => {
+  const dates = S().purchases.map(p => p.date).sort(), count = n => `${n} purchase${n === 1 ? '' : 's'}`;
+  const day = d => E.toDate(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  const found = d => {
+    const n = E.inRange(S(), d.from, d.to).length;
+    const text = !d.from || !d.to ? 'Choose both dates.' : d.to < d.from ? 'The end date is before the start date.' : n ? `${count(n)} from ${day(d.from)} to ${day(d.to)}, including refunds and reimbursed ones.` : 'No purchases in those dates.';
+    return `<p class="card">${text}</p><button class="btn danger card" data-act="clear" ${n ? '' : 'disabled'}>Back up, then delete${n ? ` ${n}` : ''}</button>`;
+  };
+  openSheet({
+    title: 'Clear purchases', draft: { from: '', to: '' },
+    body: (d, sh) => `${err(sh)}<p class="hint" style="margin-top:0">${dates.length ? `You have ${count(dates.length)}, from ${day(dates[0])} to ${day(dates.at(-1))}. ` : ''}Both dates are included. Budgets, cards and goals stay.</p>
+      <div class="list">${field('from', 'From', d.from, 'type="date"')}${field('to', 'To', d.to, 'type="date"')}</div><div data-found aria-live="polite">${found(d)}</div>`,
+    onInput: (k, d, sh) => { sh.el.querySelector('[data-found]').innerHTML = found(d); },
+    acts: {
+      clear: async (_, sh) => {
+        const { from, to } = sh.draft, n = E.inRange(S(), from, to).length;
+        sh.error = '';
+        if (!await saveBackup('-before-clearing')) return sh.fail("The backup wasn't saved, so nothing was deleted.");
+        if (!await confirmSheet(`Delete ${count(n)}?`, `Everything from ${day(from)} to ${day(to)} will be deleted. Check that the backup was saved first. It can bring everything back.`, `Delete ${count(n)}`, true)) return;
+        const gone = E.clearRange(S(), from, to);
+        sh.close(); app.commit();
+        toast(`Deleted ${count(gone.length)}`, 'Undo', () => { S().purchases.push(...gone); app.commit(); });
+      },
+    },
+  });
 };
 actions.importFile = () => importSheet({
   title: 'Import settings or a backup',
