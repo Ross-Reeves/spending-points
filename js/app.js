@@ -11,7 +11,7 @@ import './settings.js';
 import './import-screen.js';
 
 const view = document.querySelector('#view'), tabs = document.querySelector('#tabs');
-const ui = { tab: 'home', month: E.monthOf(E.today()), ask: '', abroad: false, search: '', near: null, nearPick: 0, nearAt: 0 };
+const ui = { tab: 'home', month: E.monthOf(E.today()), ask: '', abroad: false, search: '', showHidden: false, near: null, nearPick: 0, nearAt: 0 };
 let day = E.today();
 const S = () => app.state;
 
@@ -98,12 +98,12 @@ async function lookNearby() {
 function budgetView() {
   const s = S(), list = E.rings(s, ui.month), loose = E.uncategorized(s, ui.month).filter(E.countsToBudget);
   const total = E.sum([...list.map(r => r.spent), ...loose.map(p => p.amount)]), now = E.monthOf(E.today());
-  return `<div class="top"><h1>Budget</h1><p class="num" style="text-align:right"><strong>${usd(total)}</strong><br><span class="small soft">spent</span></p></div>
+  return `<div class="top"><h1>Budget</h1><p class="num" style="text-align:right"><strong>${usd(Math.max(0, total))}</strong><br><span class="small soft">spent</span></p></div>
     <div class="month"><button class="icon-btn" data-act="month" data-n="-1" aria-label="Month before">${icons.left}</button><strong>${monthName(ui.month)}</strong><button class="icon-btn" data-act="month" data-n="1" aria-label="Month after" ${ui.month >= now ? 'disabled' : ''}>${icons.right}</button></div>
-    ${loose.length ? `<button class="notice" data-act="needs"><span>🏷️</span><span>${loose.length} purchase${loose.length > 1 ? 's need' : ' needs'} a category (${usd(E.sum(loose.map(p => p.amount)))})</span>${chev}</button>` : ''}
+    ${loose.length ? `<button class="notice" data-act="needs"><span>🏷️</span><span>${loose.length} purchase${loose.length > 1 ? 's need' : ' needs'} a category</span>${chev}</button>` : ''}
     <div class="rings">${list.map(r => `<button class="ring-card" data-act="ring" data-id="${esc(r.budget.id)}">${ring(r, esc(r.budget.emoji))}<h3>${esc(r.budget.name)}</h3>${amountLine(r)}</button>`).join('')}</div>`;
 }
-const amountLine = r => `<p class="num small"><strong>${usd(r.spent)}</strong>${r.limit == null ? ' <span class="soft">so far</span>' : ` <span class="soft">/ ${usd(r.limit)}</span>`}</p>
+const amountLine = r => `<p class="num small"><strong>${usd(Math.max(0, r.spent))}</strong>${r.limit == null ? ' <span class="soft">so far</span>' : ` <span class="soft">/ ${usd(r.limit)}</span>`}</p>
   ${r.level === 'over' ? `<p class="tiny over-text">Over by ${usd(E.cents(r.spent - r.limit))}</p>` : r.level === 'near' ? `<p class="tiny near-text">${usd(E.cents(r.limit - r.spent))} left</p>` : r.budget.soft ? '<p class="tiny soft">Guide only</p>' : ''}`;
 
 actions.ring = ({ id }) => {
@@ -112,8 +112,8 @@ actions.ring = ({ id }) => {
     title: S().budgets.find(b => b.id === id).name, tall: true,
     body: () => {
       const s = S(), b = s.budgets.find(x => x.id === id), spent = E.spentIn(s, id, month), limit = E.limitIn(b, month);
-      const r = { budget: b, spent, limit, ...E.ringStatus(spent, limit, b.soft) }, list = E.inMonth(s, month).filter(p => p.budget === id).sort(newest);
-      return `<div style="text-align:center;margin-bottom:16px">${ring(r, esc(b.emoji), 'lg')}<div style="font-size:20px">${amountLine(r)}</div><p class="small soft">${monthName(month)}</p></div>
+      const r = { budget: b, spent, limit, ...E.ringStatus(spent, limit, b.soft) }, list = E.inMonth(s, month).filter(p => p.budget === id && !E.isHidden(p)).sort(newest), back = E.refundedIn(s, id, month);
+      return `<div style="text-align:center;margin-bottom:16px">${ring(r, esc(b.emoji), 'lg')}<div style="font-size:20px">${amountLine(r)}</div><p class="small soft">${monthName(month)}${back ? ` · after ${usd(back)} in refunds` : ''}</p></div>
         ${month === E.monthOf(E.today()) ? `<button class="btn quiet" style="margin-bottom:16px" data-act="editLimit" data-id="${esc(id)}">Edit limit</button>` : ''}
         ${list.length ? `<div class="list">${list.map(p => purchaseRow(p, false)).join('')}</div>` : '<p class="empty">No purchases here this month.</p>'}`;
     },
@@ -178,16 +178,20 @@ const newest = (a, b) => b.date.localeCompare(a.date) || String(b.id).localeComp
 const dayName = d => (d === E.today() ? 'Today' : E.dayGap(d, E.today()) === 1 ? 'Yesterday' : E.toDate(d).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', ...(d.slice(0, 4) === E.today().slice(0, 4) ? {} : { year: 'numeric' }) }));
 function purchaseRow(p, swipe = true) {
   const s = S(), b = s.budgets.find(x => x.id === p.budget), c = E.cardOf(s, p.card);
-  const row = `<button class="item" data-act="edit" data-id="${esc(p.id)}"><span style="font-size:22px" aria-hidden="true">${b ? esc(b.emoji) : '🏷️'}</span><span class="grow"><span>${esc(p.merchant || p.note || b?.name || 'Purchase')}</span><br><span class="small soft">${swipe ? '' : `${dayName(p.date)} · `}${esc(c?.short || 'Unknown card')}</span> ${b ? '' : '<span class="tag warn">Needs category</span>'} ${p.reimbursed ? '<span class="tag">Reimbursed</span>' : ''} ${p.business ? '<span class="tag">Business</span>' : ''} ${p.amount < 0 ? '<span class="tag ok">Refund</span>' : ''}</span><span class="end num">${money(p.amount)}</span></button>`;
+  const row = `<button class="item" data-act="edit" data-id="${esc(p.id)}"><span style="font-size:22px" aria-hidden="true">${b ? esc(b.emoji) : '🏷️'}</span><span class="grow"><span>${esc(p.merchant || p.note || b?.name || 'Purchase')}</span><br><span class="small soft">${swipe ? '' : `${dayName(p.date)} · `}${esc(c?.short || 'Unknown card')}</span> ${b ? '' : '<span class="tag warn">Needs category</span>'} ${p.reimbursed ? '<span class="tag">Reimbursed</span>' : ''} ${p.business ? '<span class="tag">Business</span>' : ''} ${p.amount < 0 ? '<span class="tag ok">Refund</span>' : ''}</span><span class="end num">${money(Math.abs(p.amount))}</span></button>`;
   return swipe ? `<div class="swipe"><button class="del" data-act="delete" data-id="${esc(p.id)}" tabindex="-1">Delete</button>${row}</div>` : row;
 }
 function logList() {
   const s = S(), q = E.norm(ui.search);
-  const list = s.purchases.filter(p => !q || E.norm([p.merchant, p.note, p.amount.toFixed(2), s.budgets.find(b => b.id === p.budget)?.name, E.cardOf(s, p.card)?.name, p.business ? 'business' : '', p.reimbursed ? 'reimbursed' : ''].join(' ')).includes(q)).sort(newest);
+  const list = s.purchases.filter(p => !q || E.norm([p.merchant, p.note, p.amount.toFixed(2), s.budgets.find(b => b.id === p.budget)?.name, E.cardOf(s, p.card)?.name, p.business ? 'business' : '', p.reimbursed ? 'reimbursed' : '', p.amount < 0 ? 'refund' : ''].join(' ')).includes(q)).filter(p => q || ui.showHidden || !E.isHidden(p)).sort(newest);
+  // Searching looks through everything, so hidden ones can still be found.
+  const hidden = q ? 0 : s.purchases.filter(E.isHidden).length;
+  const more = hidden ? `<button class="btn quiet" style="margin-bottom:16px" data-act="showHidden">${ui.showHidden ? 'Hide refunds and reimbursed' : `Show ${hidden} hidden`}</button>${ui.showHidden ? '' : '<p class="hint" style="text-align:center">Refunds and reimbursed purchases</p>'}` : '';
+  if (!list.length && hidden) return `<p class="empty">Everything here is a refund or reimbursed.</p>${more}`;
   if (!list.length) return q ? '<p class="empty">Nothing matches that search.</p>' : '<div class="empty"><h2>No purchases yet</h2><p>Tap Log to add one, or Import to bring in a bank file.</p></div>';
   const days = Map.groupBy ? Map.groupBy(list.slice(0, 400), p => p.date) : list.slice(0, 400).reduce((m, p) => m.set(p.date, [...(m.get(p.date) || []), p]), new Map());
-  return [...days].map(([d, ps]) => `<div class="section"><h3>${dayName(d)}</h3><span class="small soft num">${money(E.sum(ps.map(p => p.amount)))}</span></div><div class="list">${ps.map(p => purchaseRow(p)).join('')}</div>`).join('')
-    + (list.length > 400 ? '<p class="empty">Showing the newest 400. Search to find older ones.</p>' : '');
+  return [...days].map(([d, ps]) => `<div class="section"><h3>${dayName(d)}</h3><span class="small soft num">${ps.some(p => !E.isHidden(p)) ? money(E.sum(ps.filter(p => !E.isHidden(p)).map(p => p.amount))) : ''}</span></div><div class="list">${ps.map(p => purchaseRow(p)).join('')}</div>`).join('')
+    + (list.length > 400 ? '<p class="empty">Showing the newest 400. Search to find older ones.</p>' : '') + more;
 }
 function logView() {
   const loose = E.uncategorized(S());
@@ -248,7 +252,7 @@ function entry(old, pre = {}) {
         Object.assign(S().purchases.find(x => x.id === old.id), p);
         if (p.source === 'csv' && p.budget && (p.budget !== old.budget || p.type !== old.type)) learnStore(S(), p);
       } else S().purchases.push({ ...p, id: E.uid(), source: 'manual' });
-      sh.close(); app.commit(); toast(old ? 'Saved' : `Logged ${usd(amount)}${p.budget ? '' : '. It still needs a category'}`);
+      sh.close(); app.commit(); toast(old ? 'Saved' : `Logged ${usd(amount)}${p.budget ? '' : '. It still needs a category'}${p.reimbursed ? '. Hidden from your Log' : ''}`);
     },
   });
 }
@@ -258,6 +262,7 @@ function remove(id) {
   const [p] = s.purchases.splice(i, 1);
   app.commit(); toast('Deleted', 'Undo', () => { s.purchases.push(p); app.commit(); });
 }
+actions.showHidden = () => { ui.showHidden = !ui.showHidden; document.querySelector('#log-list').innerHTML = logList(); };
 actions.delete = ({ id }) => remove(id);
 
 // One purchase at a time: tap a category, next one appears.
@@ -270,7 +275,7 @@ actions.needs = () => {
       const [p, ...rest] = next();
       if (!p) return '<div class="empty"><h2>All sorted</h2><p>Every purchase has a category.</p></div>';
       if (d.id !== p.id) { d.id = p.id; d.type = p.type; }
-      return `<div class="card" style="text-align:center"><p class="pick-name">${esc(p.merchant || p.note || 'Purchase')}</p><p class="num">${money(p.amount)} · ${dayName(p.date)} · ${esc(E.cardOf(S(), p.card)?.short || '')}</p>${rest.length ? `<p class="small soft">${rest.length} more after this</p>` : ''}</div>
+      return `<div class="card" style="text-align:center"><p class="pick-name">${esc(p.merchant || p.note || 'Purchase')}</p><p class="num">${money(Math.abs(p.amount))}${p.amount < 0 ? ' refund' : ''} · ${dayName(p.date)} · ${esc(E.cardOf(S(), p.card)?.short || '')}</p>${rest.length ? `<p class="small soft">${rest.length} more after this</p>` : ''}</div>
         <div class="chips" style="margin-bottom:16px">${S().budgets.filter(b => !b.archived).map(b => `<button class="chip" style="background:var(--card)" data-act="sort" data-id="${esc(b.id)}">${esc(b.emoji)} ${esc(b.name)}</button>`).join('')}</div>
         <div class="list"><div class="item"><label for="n-type">Store type, for points</label><select id="n-type" data-bind="type">${typeOptions(d.type)}</select></div></div>
         <button class="btn quiet" data-act="skip">Skip for now</button>`;

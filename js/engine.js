@@ -233,6 +233,9 @@ export function limitIn(budget, month) {
 
 export const inMonth = (state, month) => state.purchases.filter(p => monthOf(p.date) === month);
 export const countsToBudget = p => !p.reimbursed;
+// Refunds and reimbursed purchases stay out of lists. Refunds still lower what was spent.
+export const isHidden = p => p.amount < 0 || !!p.reimbursed;
+export const refundedIn = (state, budgetId, month) => Math.abs(sum(inMonth(state, month).filter(p => p.budget === budgetId && p.amount < 0 && countsToBudget(p)).map(p => p.amount)));
 export const spentIn = (state, budgetId, month) => sum(inMonth(state, month).filter(p => p.budget === budgetId && countsToBudget(p)).map(p => p.amount));
 
 // soft = a guide amount: it can go over without turning orange or red.

@@ -215,6 +215,11 @@ describe("The file's own columns, refunds and store rules", () => {
   test('"Other" is created when the app does not have it yet', () => { const c = setup(); c.budgets = c.budgets.filter(b => b.id !== 'other'); I.applyImport(I.planImport(I.readBankCsv('Date,Description,Amount\n12/01/2026,PARKING,-6'), 'flex', c), c); return is([c.budgets.at(-1).name, E.uncategorized(c).length], ['Other', 0]); });
 });
 
+describe('Hidden from lists', () => {
+  test('Refunds and reimbursed purchases are hidden, others are not', () => is([buy({}), buy({ amount: -5 }), buy({ reimbursed: true }), buy({ business: true })].map(E.isHidden), [false, true, true, false]));
+  test('A hidden refund still lowers the ring', () => { const s = setup({ purchases: [buy({ amount: 50, budget: 'fun' }), buy({ amount: -20, budget: 'fun' }), buy({ amount: 9, budget: 'fun', reimbursed: true })] }); return is([E.spentIn(s, 'fun', '2026-12'), E.refundedIn(s, 'fun', '2026-12')], [30, 20]); });
+});
+
 describe('Near you', () => {
   test('Nearest three named places, closest first, with the right type', () => is(readPlaces([
     { lat: 40.001, lon: -100, tags: { name: 'Chevron', amenity: 'fuel' } }, { lat: 40.0001, lon: -100, tags: { name: 'Bob', amenity: 'cafe' } },
