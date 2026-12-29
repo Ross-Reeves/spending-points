@@ -1,5 +1,5 @@
 // All the decisions, with no screen code, so they can be tested on their own.
-import { STORE_TYPES, DEFAULT_RULES, PRODUCTS, ABROAD_WORDS, ROTATING_WORDS } from './data.js';
+import { STORE_TYPES, DEFAULT_RULES, PRODUCTS, ABROAD_WORDS, ROTATING_WORDS, BOOST, WELCOME } from './data.js';
 
 /* ---------- small helpers ---------- */
 export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -92,8 +92,8 @@ export function quarterNotice(state, date = today()) {
   const card = state.cards.find(c => c.rotating);
   if (!card) return null;
   const q = quarterOn(state, date);
-  if (!q || !norm(q.text)) return `Enter this quarter's ${card.short} ${card.rotating.x}% categories.`;
-  if (!q.activated) return `${card.short} ${card.rotating.x}% isn't marked as activated for this quarter.`;
+  if (!q || !norm(q.text)) return `Enter this quarter's ${card.short} ${card.rotating.x}x categories.`;
+  if (!q.activated) return `${card.short} ${card.rotating.x}x isn't marked as activated for this quarter.`;
   return null;
 }
 
@@ -101,7 +101,7 @@ export function quarterNotice(state, date = today()) {
 function listedRate(card, type, date) {
   for (let id = type; id; id = typeOf(id).parent) {
     const r = card.rates.find(r => r.type === id && (!r.until || date <= r.until) && (!r.from || date >= r.from));
-    if (r) return { x: r.x, label: typeOf(id).on };
+    if (r) return r.x;
     if (id === 'other') break;
   }
   return null;
@@ -110,11 +110,10 @@ function listedRate(card, type, date) {
 export function rateFor(card, ctx, state) {
   const date = ctx.date || today();
   const listed = listedRate(card, ctx.type, date);
-  let x = listed ? Math.max(listed.x, card.base) : card.base;
-  let why = listed && listed.x > card.base ? `on ${listed.label}` : 'on everything';
-  let capped = false;
+  let x = Math.max(listed || 0, card.base);
+  let quarter = null, capped = false;
   for (const p of card.promos || []) {
-    if (p.start <= date && date <= p.end) { x += p.extra; why = `with ${p.name}`; }
+    if (p.start <= date && date <= p.end) x += p.extra;
   }
   if (card.rotating) {
     const q = quarterOn(state, date);
@@ -123,29 +122,45 @@ export function rateFor(card, ctx, state) {
       if (left <= 0) capped = true;
       else if (card.rotating.x > x) {
         const amount = Number(ctx.amount) || 0;
-        // A purchase that runs past the cap earns 5% only on the part under it.
+        // A purchase that runs past the cap earns 5x only on the part under it.
         x = amount > left ? (left * card.rotating.x + (amount - left) * x) / amount : card.rotating.x;
-        why = 'this quarter';
+        quarter = quarterDates(q.start).label.split(' ')[0];
       }
     }
   }
-  return { x, why, capped };
+  return { x, quarter, capped };
 }
 
-const showRate = (card, x) => `${Math.round(x * 100) / 100}${card.unit}`;
+/* ---------- how rewards are shown: points only, never what they're worth ---------- */
+export const points = n => `${n.toLocaleString('en-US')} point${n === 1 ? '' : 's'}`;
+export const earned = (r, amount) => points(Math.round(amount * r.x + 1e-9));
+export const bonusBy = state => (state.bonusBy ? ` by ${toDate(state.bonusBy).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}` : '');
+export const welcomeText = state => `${WELCOME.points.toLocaleString('en-US')} bonus points after $${WELCOME.spend.toLocaleString('en-US')} spent${bonusBy(state)}`;
+export const cardLine = r => `${r.card.short}: ${r.rate} points${r.quarter ? ` (${r.quarter} category)` : ''}${r.bonus ? ` + counts toward the ${WELCOME.points.toLocaleString('en-US')}-point bonus.` : ''}`;
+export const amountLine = (r, amount) => (amount > 0 ? `$${amount.toLocaleString('en-US', { minimumFractionDigits: amount % 1 ? 2 : 0, maximumFractionDigits: 2 })} → ${earned(r, amount)}` : '');
+export const shortLine = (r, amount) => (amount > 0 ? `${r.card.short}: ${r.rate} → ${earned(r, amount)}${r.quarter ? ` (${r.quarter} category)` : ''}` : cardLine(r));
+
+// What one card earns. value is used for ranking and is never shown.
+export function scoreCard(card, ctx, state) {
+  const r = rateFor(card, ctx, state), program = state.programs.find(p => p.id === card.program);
+  const bonus = !!state.bonusMode && card.id === state.bonusCard && !(state.bonusBy && (ctx.date || today()) > state.bonusBy);
+  return { card, x: r.x, value: r.x * (program?.cents || 0), program, rate: `${Math.round(r.x * 100) / 100}x`, quarter: r.quarter, capped: r.capped, bonus };
+}
+const programName = p => (/points$/i.test(p.name) ? p.name : `${p.name} points`);
+// Explains a winner that doesn't show a higher multiplier than the next card.
+export const goFurther = (a, b) => (a && b && a.program && b.program && a.program !== b.program && a.x > 0 && a.x <= b.x + 1e-9 && a.value > b.value + 1e-9 ? `${programName(a.program)} go further than ${programName(b.program)}.` : null);
 
 // ctx: { type, merchant, date, amount, abroad }
 export function recommend(ctx, state) {
   const store = ctx.merchant ? findStore(ctx.merchant, state) : null;
   const notes = [];
   const scored = state.cards.filter(c => !c.never).map((card, order) => {
-    const r = rateFor(card, ctx, state);
-    const program = state.programs.find(p => p.id === card.program);
+    const r = scoreCard(card, ctx, state);
     let blocked = null;
     if (ctx.abroad && card.foreignFee !== 0) blocked = card.foreignFee ? `about ${card.foreignFee}% foreign fee` : 'foreign fee not known';
     if (store?.networks && !store.networks.includes(card.network)) blocked = `${store.name} doesn't take ${card.network}`;
-    if (r.capped) notes.push(`${card.short} ${card.rotating.x}% cap reached.`);
-    return { card, order, x: r.x, value: r.x * (program?.cents || 0), why: r.why, rate: showRate(card, r.x), capped: r.capped, blocked };
+    if (r.capped) notes.push(`${card.short} ${card.rotating.x}x cap reached.`);
+    return { ...r, order, blocked };
   });
   const preferred = c => (c.card.id === state.bonusCard ? 0 : 1);
   const ranked = scored.filter(s => !s.blocked)
@@ -155,21 +170,23 @@ export function recommend(ctx, state) {
   if (state.bonusMode) {
     const i = ranked.findIndex(r => r.card.id === state.bonusCard);
     if (i > 0) {
-      normally = `Normally: ${normalBest.card.short} ${normalBest.rate}. You're choosing the bonus.`;
+      normally = `Normally: ${normalBest.card.short} ${normalBest.rate} points. You're choosing the bonus.`;
       ranked.unshift(...ranked.splice(i, 1));
     }
   }
-  return { ctx, ranked, best: ranked[0] || null, runnerUp: ranked[1] || null, normalBest, normally, blocked: scored.filter(s => s.blocked), notes, tips: tipsFor(ctx, state) };
+  return { ctx, ranked, best: ranked[0] || null, runnerUp: ranked[1] || null, further: goFurther(ranked[0], ranked[1]), normalBest, normally, blocked: scored.filter(s => s.blocked), notes, tips: tipsFor(ctx, state) };
 }
 
+const TRAVEL = ['travel', 'hotel', 'travelPortal', 'hotelPortal'];
 export function tipsFor(ctx, state) {
   const tips = [], date = ctx.date || today();
   const flex = state.cards.find(c => c.rotating), q = quarterOn(state, date);
   const isAmazon = ctx.type === 'online' && (!ctx.merchant || norm(findStore(ctx.merchant, state)?.name) === 'amazon');
   if (isAmazon && !ctx.abroad && !state.bonusMode && flex && q?.activated && inRotating(q, 'grocery', '', state) && capUsed(state, flex, q) < flex.rotating.cap)
-    tips.push(`Buy an Amazon gift card at a grocery store with ${flex.short} to get ${flex.rotating.x}% on Amazon purchases.`);
+    tips.push(`Buy an Amazon gift card at a grocery store with ${flex.short} to get ${flex.rotating.x}x points on Amazon purchases.`);
   if (['hotel', 'hotelPortal'].includes(ctx.type) && state.cards.some(c => c.id === 'sapphire'))
     tips.push('Book through Chase Travel with Sapphire to use your $100 yearly hotel credit. The part paid by the credit earns no points.');
+  if (TRAVEL.includes(ctx.type) && state.cards.some(c => c.id === 'sapphire')) tips.push(`${BOOST.text}.`);
   if (ctx.type === 'onlineGrocery') tips.push('Some online stores, like Walmart and Target, may not count as online grocery.');
   if (ctx.abroad) {
     const free = state.cards.find(c => c.foreignFee === 0 && !c.never);
@@ -189,10 +206,14 @@ export async function askSmart(text, state) {
 }
 
 export function ask(text, state, opts = {}) {
+  // "gas $40" asks about a $40 purchase.
+  const price = String(text || '').match(/\$\s*(\d[\d,]*(?:\.\d{1,2})?)/);
+  if (price) text = text.replace(price[0], ' ');
+  const amount = opts.amount || (price ? cents(price[1].replace(/,/g, '')) : 0);
   const t = norm(text);
   if (!t) return null;
   const abroad = opts.abroad || ABROAD_WORDS.some(word => has(t, word));
-  const base = { date: opts.date || today(), abroad };
+  const base = { date: opts.date || today(), abroad, amount };
   const answer = (title, places, budget, known = true) => ({
     title, known, abroad, budget,
     places: places.map(p => ({ label: p.label, rec: recommend({ ...base, type: p.cat, merchant: p.merchant || '' }, state) })),
@@ -321,6 +342,18 @@ export function goalsOverview(state, date = today()) {
 }
 
 export function goalBuy(goal, state, date = today()) {
-  if (goal.type) return { places: [{ label: '', rec: recommend({ type: goal.type, date }, state) }] };
-  return ask(goal.name, { ...state }, { date });
+  if (goal.type) return { known: true, title: goal.name, places: [{ label: '', rec: recommend({ type: goal.type, date, amount: goal.target }, state) }] };
+  return ask(goal.name, { ...state }, { date, amount: goal.target });
+}
+
+// A trip: by its kind of purchase, or by its name ("Bolivia", "Flight home").
+export function isTravelGoal(goal, state) {
+  if (goal.type) return [...TRAVEL, 'vacationHome'].includes(goal.type);
+  const a = ask(goal.name, state);
+  return !!a && ((!a.known && a.abroad) || a.places.some(p => TRAVEL.includes(p.rec.ctx.type)));
+}
+// What the goal's points could buy with Points Boost. Counts points you have, or the target before you have any.
+export function travelWorth(goal, state) {
+  const n = goal.points?.have || goal.points?.need;
+  return n && isTravelGoal(goal, state) ? `${points(n)} ≈ $${Math.round(n * BOOST.dollarsPerPoint).toLocaleString('en-US')} in travel` : null;
 }

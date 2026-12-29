@@ -93,7 +93,7 @@ export function readAppFile(text) {
 // Replaces setup only. Purchases and goals stay.
 export function applySettings(state, d) {
   for (const k of ['cards', 'programs', 'rules']) if (Array.isArray(d[k])) state[k] = structuredClone(d[k]);
-  for (const k of ['bonusMode', 'bonusCard', 'nearby']) if (d[k] !== undefined) state[k] = d[k];
+  for (const k of ['bonusMode', 'bonusCard', 'bonusBy', 'nearby']) if (d[k] !== undefined) state[k] = d[k];
   if (Array.isArray(d.quarters)) for (const q of d.quarters) {
     state.quarters = [...state.quarters.filter(x => x.start !== q.start), { id: uid(), ...q }];
   }

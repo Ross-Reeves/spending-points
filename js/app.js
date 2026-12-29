@@ -21,18 +21,19 @@ const option = (value, label, chosen) => `<option value="${esc(value)}" ${value 
 export const typeOptions = chosen => STORE_TYPES.map(t => option(t.id, t.name, chosen)).join('');
 export const budgetOptions = chosen => option('', 'Choose…', chosen || '') + S().budgets.filter(b => !b.archived || b.id === chosen).map(b => option(b.id, `${b.emoji} ${b.name}`, chosen)).join('');
 export const cardOptions = chosen => S().cards.map(c => option(c.id, c.short, chosen)).join('');
-const earns = r => `${r.rate} ${r.why}`;
-const back = r => `${Math.round(r.value * 100) / 100}¢ back per $1`;
-const logData = (rec, r, budget) => esc(JSON.stringify({ type: rec.ctx.type, merchant: rec.ctx.merchant || '', card: r.card.id, abroad: !!rec.ctx.abroad, budget: budget || '' }));
+// "Sapphire: 5x points", then "$100 → 500 points" when there's an amount.
+const earns = (r, amount) => `<p class="soft">${esc(E.cardLine(r))}</p>${amount > 0 ? `<p class="num"><strong>${esc(E.amountLine(r, amount))}</strong></p>` : ''}`;
+const logData = (rec, r, budget) => esc(JSON.stringify({ type: rec.ctx.type, merchant: rec.ctx.merchant || '', card: r.card.id, abroad: !!rec.ctx.abroad, budget: budget || '', amount: rec.ctx.amount || '' }));
 
 function recCard(rec, { known = true, budget } = {}) {
   const b = rec.best;
   if (!b) return '<p>No card to suggest. Add one in Settings.</p>';
   return `<div class="stack">
-    <div class="pick">${plastic(b.card)}<div><p class="pick-name">Use ${esc(b.card.short)}</p><p class="soft">${esc(earns(b))} · ${back(b)}</p></div></div>
+    <div class="pick">${plastic(b.card)}<div><p class="pick-name">Use ${esc(b.card.short)}</p>${earns(b, rec.ctx.amount)}</div></div>
     ${rec.normally ? `<p class="small soft">${esc(rec.normally)}</p>` : ''}
     ${rec.notes.map(n => `<p class="small near-text">${esc(n)}</p>`).join('')}
-    ${rec.runnerUp ? `<p class="small">Next best: ${esc(rec.runnerUp.card.short)}, ${esc(earns(rec.runnerUp))}</p>` : ''}
+    ${rec.runnerUp ? `<p class="small">Next best: ${esc(E.shortLine(rec.runnerUp, rec.ctx.amount))}</p>` : ''}
+    ${rec.further ? `<p class="small soft">${esc(rec.further)}</p>` : ''}
     ${rec.blocked.map(x => `<p class="small soft">Skipped ${esc(x.card.short)}: ${esc(x.blocked)}.</p>`).join('')}
     ${rec.tips.map(t => `<p class="tip">💡 ${esc(t)}</p>`).join('')}
     <button class="btn ${known ? '' : 'quiet'}" data-act="log" data-log="${logData(rec, b, budget)}">Log this purchase</button></div>`;
@@ -48,8 +49,8 @@ export function answerHtml(a) {
   const best = Math.max(...a.places.map(p => p.rec.best?.value || 0));
   const tips = [...new Set(a.places.flatMap(p => p.rec.tips))], notes = [...new Set(a.places.flatMap(p => p.rec.notes))];
   return `<div class="fade stack"><p class="soft small">Where are you buying it? Tap to log.</p>
-    <div class="list" style="margin:0 -16px;border-radius:0">${a.places.filter(p => p.rec.best).map(p => { const r = p.rec.best; return `<button class="item" data-act="log" data-log="${logData(p.rec, r, a.budget)}">${plastic(r.card, true)}<span class="grow"><strong>${esc(r.card.short)}</strong> <span class="soft">${esc(r.rate)}</span>${best > 0 && r.value === best && a.places.some(x => (x.rec.best?.value || 0) < best) ? ' <span class="tag ok">Most points</span>' : ''}<br><span class="small soft">${esc(p.label)}</span></span>${chev}</button>`; }).join('')}</div>
-    ${a.places.find(p => p.rec.normally) ? '<p class="small soft">Bonus Mode is on, so Sapphire comes first.</p>' : ''}
+    <div class="list" style="margin:0 -16px;border-radius:0">${a.places.filter(p => p.rec.best).map(p => { const r = p.rec.best; return `<button class="item" data-act="log" data-log="${logData(p.rec, r, a.budget)}">${plastic(r.card, true)}<span class="grow"><strong>${esc(E.shortLine({ ...r, bonus: false }, p.rec.ctx.amount))}</strong>${best > 0 && r.value === best && a.places.some(x => (x.rec.best?.value || 0) < best) ? ' <span class="tag ok">Best pick</span>' : ''}<br><span class="small soft">${esc(p.label)}</span></span>${chev}</button>`; }).join('')}</div>
+    ${a.places.find(p => p.rec.normally) ? '<p class="small soft">Bonus Mode is on, so Sapphire comes first. It counts toward the 75,000-point bonus.</p>' : ''}
     ${notes.map(n => `<p class="small near-text">${esc(n)}</p>`).join('')}${tips.map(t => `<p class="tip">💡 ${esc(t)}</p>`).join('')}</div>`;
 }
 
@@ -63,7 +64,7 @@ function nearHtml() {
   const rec = E.recommend({ type: p.type, merchant: p.name, date: E.today() }, S()), b = rec.best;
   if (!b) return '';
   return `<section class="card stack fade" aria-label="Near you"><h2>Are you at ${esc(p.name)}?</h2>
-    <div class="pick">${plastic(b.card)}<div><p class="pick-name">Use ${esc(b.card.short)}</p><p class="soft">${esc(earns(b))}</p></div></div>
+    <div class="pick">${plastic(b.card)}<div><p class="pick-name">Use ${esc(b.card.short)}</p>${earns(b)}</div></div>
     ${rec.normally ? `<p class="small soft">${esc(rec.normally)}</p>` : ''}${rec.notes.map(n => `<p class="small near-text">${esc(n)}</p>`).join('')}
     <button class="btn quiet" data-act="log" data-log="${logData(rec, b)}">Yes, log a purchase</button>
     ${list.length > 1 ? `<div class="chips">${list.map((x, i) => (i === ui.nearPick ? '' : `<button class="chip" data-act="nearPick" data-i="${i}">${esc(x.name)}</button>`)).join('')}</div>` : ''}
@@ -80,9 +81,9 @@ function homeView() {
     ${notice ? `<button class="notice" data-act="quarters"><span>🗓️</span><span>${esc(notice)}</span>${chev}</button>` : ''}
     <div id="near">${nearHtml()}</div>
     <section class="card"><h2 id="ask-title" style="margin-bottom:12px">I want to buy…</h2>
-      <input class="big-input" id="ask" type="search" enterkeyhint="done" autocomplete="off" autocorrect="off" aria-labelledby="ask-title" placeholder="Ski boots, gas, Amazon" value="${esc(ui.ask)}">
+      <input class="big-input" id="ask" type="search" enterkeyhint="done" autocomplete="off" autocorrect="off" aria-labelledby="ask-title" placeholder="Ski boots, gas $40" value="${esc(ui.ask)}">
       <div id="answer" aria-live="polite">${askHtml()}</div></section>
-    ${s.cards.some(c => c.id === s.bonusCard) ? `<div class="list"><label class="item" style="min-height:68px"><span class="grow"><strong>Sapphire Bonus Mode</strong><br><span class="small soft">${s.bonusMode ? 'On. Every purchase goes on Sapphire.' : 'Off. Showing the card with the most points.'}</span></span><input type="checkbox" class="sw" data-bonus ${s.bonusMode ? 'checked' : ''}></label></div>` : ''}${fab}`;
+    ${s.cards.some(c => c.id === s.bonusCard) ? `<div class="list"><label class="item" style="min-height:68px"><span class="grow"><strong>Sapphire Bonus Mode</strong><br><span class="small soft">${s.bonusMode ? `On. ${esc(E.welcomeText(s))}.` : 'Off. Showing the card with the most points.'}</span></span><input type="checkbox" class="sw" data-bonus ${s.bonusMode ? 'checked' : ''}></label></div>` : ''}${s.cards.some(c => c.id === 'sapphire') ? `<div class="list"><button class="item" data-act="benefits"><span class="grow">Sapphire benefits</span>${chev}</button></div>` : ''}${fab}`;
 }
 const fab = `<button class="fab" data-act="log">${icons.plus} Log</button>`;
 
@@ -166,11 +167,12 @@ const categoriesView = () => `<div class="top"><h1>Categories</h1></div><div cla
   <div class="section"><h2>More</h2></div><div class="tiles">${STORE_TYPES.filter(t => !t.grid).map(tile).join('')}</div>`;
 
 actions.category = ({ id }) => {
-  const t = E.typeOf(id);
+  const t = E.typeOf(id), rec = d => recCard(E.recommend({ type: id, date: E.today(), abroad: d.abroad, amount: num(d.amount) || 0 }, S()));
   openSheet({
-    title: t.name, draft: { abroad: ui.tab === 'home' && ui.abroad },
-    body: d => `<div class="card">${recCard(E.recommend({ type: id, date: E.today(), abroad: d.abroad }, S()))}</div>
-      <div class="list"><label class="item"><span class="grow">Outside the US</span><input type="checkbox" class="sw" data-bind="abroad" data-redraw ${d.abroad ? 'checked' : ''}></label></div>`,
+    title: t.name, draft: { abroad: ui.tab === 'home' && ui.abroad, amount: '' },
+    body: d => `<div class="card" data-rec>${rec(d)}</div>
+      <div class="list"><div class="item"><label for="c-amount">Amount</label><input id="c-amount" inputmode="decimal" autocomplete="off" data-bind="amount" placeholder="Optional" value="${esc(d.amount)}"></div><label class="item"><span class="grow">Outside the US</span><input type="checkbox" class="sw" data-bind="abroad" ${d.abroad ? 'checked' : ''}></label></div>`,
+    onInput: (k, d, sh) => { sh.el.querySelector('[data-rec]').innerHTML = rec(d); },
   });
 };
 
@@ -210,16 +212,24 @@ function entry(old, pre = {}) {
   const touched = { type: !!old || !!pre.type, budget: !!old || !!pre.budget, card: !!old || !!pre.abroad };
   const refund = old?.amount < 0; // shown without its minus sign, and stays a refund when saved
   const start = old ? { ...old, amount: Math.abs(old.amount), budget: old.budget || '' } : {
-    amount: '', merchant: pre.merchant || '', type: pre.type || 'other', date: E.today(), note: '', reimbursed: false, business: false,
+    amount: pre.amount || '', merchant: pre.merchant || '', type: pre.type || 'other', date: E.today(), note: '', reimbursed: false, business: false,
     budget: pre.budget || (pre.type && E.budgetFor(pre.type, E.findStore(pre.merchant, s), s)) || '',
     card: pre.card || E.recommend({ type: 'other' }, s).best?.card.id || s.cards[0]?.id,
   };
   const set = (sh, key, value) => { sh.draft[key] = value; const f = sh.el.querySelector(`[data-bind="${key}"]`); if (f) f.value = value || ''; };
   const rePick = (d, sh) => { if (touched.card) return; const r = E.recommend({ type: d.type, merchant: d.merchant, date: d.date, amount: num(d.amount) }, S()).best; if (r) set(sh, 'card', r.card.id); };
+  // What the chosen card earns, and the best other card.
+  const earning = d => {
+    const card = E.cardOf(S(), d.card); if (old || !card) return '';
+    const ctx = { type: d.type, merchant: d.merchant, date: d.date || E.today(), amount: num(d.amount) || 0, abroad: pre.abroad };
+    const rec = E.recommend(ctx, S()), next = rec.ranked.find(r => r.card.id !== card.id), first = rec.best?.card.id === card.id, mine = E.scoreCard(card, ctx, S());
+    const why = first ? rec.further : E.goFurther(next, mine);
+    return `<div class="stack" style="text-align:center;margin-bottom:16px">${earns(mine, ctx.amount)}${next ? `<p class="small soft">${first ? 'Next best' : 'Best'}: ${esc(E.shortLine(next, ctx.amount))}</p>` : ''}${why ? `<p class="small soft">${esc(why)}</p>` : ''}</div>`;
+  };
   openSheet({
     title: refund ? 'Edit refund' : old ? 'Edit purchase' : 'Log a purchase', draft: start,
     body: (d, sh) => `<div class="amount"><span>$</span><input ${old ? '' : 'data-focus'} inputmode="decimal" enterkeyhint="done" autocomplete="off" data-bind="amount" aria-label="Amount" placeholder="0.00" value="${esc(d.amount)}"></div>
-      ${sh.error ? `<p class="err" role="alert">${esc(sh.error)}</p>` : ''}
+      ${sh.error ? `<p class="err" role="alert">${esc(sh.error)}</p>` : ''}<div data-earning>${earning(d)}</div>
       <div class="list">
         <div class="item"><label for="f-where">Where</label><input id="f-where" data-bind="merchant" autocomplete="off" placeholder="Optional" value="${esc(d.merchant)}"></div>
         <div class="item"><label for="f-budget">Category</label><select id="f-budget" data-bind="budget">${budgetOptions(d.budget)}</select></div>
@@ -242,6 +252,7 @@ function entry(old, pre = {}) {
       if (key === 'type' && !touched.budget) set(sh, 'budget', E.budgetFor(d.type, null, S()));
       if (key === 'budget' && !touched.type) set(sh, 'type', TYPE_FOR[d.budget] || 'other');
       if (key !== 'card' && key !== 'note' && key !== 'reimbursed' && key !== 'business') rePick(d, sh);
+      sh.el.querySelector('[data-earning]').innerHTML = earning(d);
     },
     acts: { deleteThis: (_, sh) => { sh.close(); remove(old.id); } },
     save: (d, sh) => {

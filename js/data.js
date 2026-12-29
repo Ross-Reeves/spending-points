@@ -5,32 +5,32 @@
 // parent = the type whose rate applies when a card has no rate for this one.
 // budget = the budget category a purchase of this type usually belongs to.
 export const STORE_TYPES = [
-  { id: 'dining', name: 'Dining', on: 'dining', emoji: '🍽️', budget: 'eat', grid: true },
-  { id: 'grocery', name: 'Groceries in-store', on: 'groceries', emoji: '🛒', budget: 'home', grid: true },
-  { id: 'onlineGrocery', name: 'Online groceries', on: 'online groceries', emoji: '🥬', budget: 'home', grid: true },
-  { id: 'gas', name: 'Gas', on: 'gas', emoji: '⛽', budget: 'gas', grid: true },
-  { id: 'online', name: 'Amazon / online', on: 'online shopping', emoji: '📦', budget: 'fun', grid: true },
-  { id: 'travel', name: 'Travel', on: 'travel', emoji: '✈️', budget: null, grid: true },
-  { id: 'hotel', name: 'Hotels', on: 'hotels', emoji: '🛏️', budget: null, parent: 'travel', grid: true },
-  { id: 'drugstore', name: 'Drugstore', on: 'drugstores', emoji: '💊', budget: 'home', grid: true },
-  { id: 'streaming', name: 'Streaming', on: 'streaming', emoji: '📺', budget: 'subs', grid: true },
-  { id: 'subscriptions', name: 'Subscriptions', on: 'subscriptions', emoji: '🔁', budget: 'subs', grid: true },
-  { id: 'other', name: 'Other', on: 'everything else', emoji: '🛍️', budget: null, grid: true },
-  { id: 'travelPortal', name: 'Chase Travel', on: 'Chase Travel', emoji: '🧳', budget: null },
-  { id: 'hotelPortal', name: 'Hotel via Chase Travel', on: 'Chase Travel', emoji: '🏨', budget: null, parent: 'travelPortal' },
-  { id: 'lyft', name: 'Lyft', on: 'Lyft', emoji: '🚗', budget: null, parent: 'travel' },
-  { id: 'vacationHome', name: 'Airbnb / Vrbo', on: 'vacation homes', emoji: '🏡', budget: null, parent: 'travel' },
-  { id: 'bigbox', name: 'Walmart / Target', on: 'superstores', emoji: '🏬', budget: 'home' },
-  { id: 'wholesale', name: 'Warehouse club', on: 'warehouse clubs', emoji: '📦', budget: 'home' },
-  { id: 'sporting', name: 'Sporting goods', on: 'sporting goods', emoji: '🎿', budget: 'fun' },
-  { id: 'charity', name: 'Donation', on: 'donations', emoji: '❤️', budget: 'gift' },
-  { id: 'medical', name: 'Medical', on: 'medical', emoji: '🩺', budget: 'medical' },
+  { id: 'dining', name: 'Dining', emoji: '🍽️', budget: 'eat', grid: true },
+  { id: 'grocery', name: 'Groceries in-store', emoji: '🛒', budget: 'home', grid: true },
+  { id: 'onlineGrocery', name: 'Online groceries', emoji: '🥬', budget: 'home', grid: true },
+  { id: 'gas', name: 'Gas', emoji: '⛽', budget: 'gas', grid: true },
+  { id: 'online', name: 'Amazon / online', emoji: '📦', budget: 'fun', grid: true },
+  { id: 'travel', name: 'Travel', emoji: '✈️', budget: null, grid: true },
+  { id: 'hotel', name: 'Hotels', emoji: '🛏️', budget: null, parent: 'travel', grid: true },
+  { id: 'drugstore', name: 'Drugstore', emoji: '💊', budget: 'home', grid: true },
+  { id: 'streaming', name: 'Streaming', emoji: '📺', budget: 'subs', grid: true },
+  { id: 'subscriptions', name: 'Subscriptions', emoji: '🔁', budget: 'subs', grid: true },
+  { id: 'other', name: 'Other', emoji: '🛍️', budget: null, grid: true },
+  { id: 'travelPortal', name: 'Chase Travel', emoji: '🧳', budget: null },
+  { id: 'hotelPortal', name: 'Hotel via Chase Travel', emoji: '🏨', budget: null, parent: 'travelPortal' },
+  { id: 'lyft', name: 'Lyft', emoji: '🚗', budget: null, parent: 'travel' },
+  { id: 'vacationHome', name: 'Airbnb / Vrbo', emoji: '🏡', budget: null, parent: 'travel' },
+  { id: 'bigbox', name: 'Walmart / Target', emoji: '🏬', budget: 'home' },
+  { id: 'wholesale', name: 'Warehouse club', emoji: '📦', budget: 'home' },
+  { id: 'sporting', name: 'Sporting goods', emoji: '🎿', budget: 'fun' },
+  { id: 'charity', name: 'Donation', emoji: '❤️', budget: 'gift' },
+  { id: 'medical', name: 'Medical', emoji: '🩺', budget: 'medical' },
 ];
 
 export const DEFAULT_CARDS = [
   {
     id: 'sapphire', name: 'Chase Sapphire Preferred', short: 'Sapphire', color: '#1f4e8c', network: 'Visa',
-    unit: 'x', program: 'chase', base: 1, foreignFee: 0, csv: 'chase',
+    program: 'chase', base: 1, foreignFee: 0, csv: 'chase',
     rates: [
       { type: 'travelPortal', x: 5 },
       { type: 'hotelPortal', x: 5 },
@@ -46,7 +46,7 @@ export const DEFAULT_CARDS = [
   },
   {
     id: 'flex', name: 'Chase Freedom Flex', short: 'Flex', color: '#5b6b7b', network: 'Mastercard',
-    unit: '%', program: 'chase', base: 1, foreignFee: 3, csv: 'chase',
+    program: 'chase', base: 1, foreignFee: 3, csv: 'chase',
     rates: [
       { type: 'travelPortal', x: 5 },
       { type: 'hotelPortal', x: 5 },
@@ -58,10 +58,21 @@ export const DEFAULT_CARDS = [
   },
   {
     id: 'debit', name: 'Debit card', short: 'Debit', color: '#6e6e73', network: 'Visa',
-    unit: 'x', program: 'none', base: 0, foreignFee: null, csv: 'bank', never: true,
+    program: 'none', base: 0, foreignFee: null, csv: 'bank', never: true,
     rates: [], promos: [],
   },
 ];
+
+// What comes with the Sapphire besides points. Dollar amounts are fine here.
+export const BENEFITS = [
+  { text: '$100 hotel credit', note: 'Each year, for hotels booked through Chase Travel' },
+  { text: '$120 Global Entry/TSA credit' },
+  { text: '$10/month DoorDash' },
+  { text: '$156 Apple TV' },
+  { text: '$500 purchase protection' },
+];
+export const BOOST = { text: 'Points worth up to 1.5x on select Chase Travel hotels and flights', dollarsPerPoint: 0.015 };
+export const WELCOME = { points: 75000, spend: 5000 };
 
 export const DEFAULT_PROGRAMS = [
   { id: 'chase', name: 'Chase points', cents: 1.0 },
@@ -187,6 +198,7 @@ export function freshState() {
     quarters: [],            // { id, start, end, text, activated }
     bonusMode: false,
     bonusCard: 'sapphire',
+    bonusBy: null,           // last day to earn the welcome bonus
     nearby: true,
     budgets: DEFAULT_BUDGETS.map(b => ({ ...b, limits: [{ from: '0000-00', amount: null }], overrides: {}, items: [], archived: false })),
     limitChanges: [],        // { id, budget, date, month, from, to, reason, scope }

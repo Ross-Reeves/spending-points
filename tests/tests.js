@@ -1,5 +1,5 @@
 // Runs in the browser: open /tests/ on the site or the local preview.
-import { freshState } from '../js/data.js';
+import { freshState, BENEFITS } from '../js/data.js';
 import * as E from '../js/engine.js';
 import * as I from '../js/importer.js';
 import * as X from '../js/exporter.js';
@@ -40,9 +40,9 @@ const is = (got, want) => { if (JSON.stringify(got) !== JSON.stringify(want)) th
 const cases = [
   // [what, text, date, quarter on?, normal answer, bonus answer]
   ['Chevron gas', 'Chevron', DEC, true, 'sapphire 3x', 'sapphire 3x'],
-  ['Cafe Rio, dining in the 5% quarter', 'Cafe Rio', DEC, true, 'flex 5%', 'sapphire 3x'],
+  ['Cafe Rio, dining in the 5% quarter', 'Cafe Rio', DEC, true, 'flex 5x', 'sapphire 3x'],
   ['Cafe Rio, no quarter (3x tie goes to Sapphire)', 'Cafe Rio', FEB, false, 'sapphire 3x', 'sapphire 3x'],
-  ['Harmons, active grocery quarter', 'Harmons', DEC, true, 'flex 5%', 'sapphire 1x'],
+  ['Harmons, active grocery quarter', 'Harmons', DEC, true, 'flex 5x', 'sapphire 1x'],
   ['Harmons, no quarter, holiday promo on', 'Harmons', DEC, false, 'cuvisa 3x', 'sapphire 1x'],
   ['Harmons, no quarter, promo over', 'Harmons', FEB, false, 'sapphire 1x', 'sapphire 1x'],
   ['Walmart is not a grocery store (promo on)', 'Walmart', DEC, true, 'cuvisa 3x', 'sapphire 1x'],
@@ -58,26 +58,26 @@ const cases = [
   ['International purchase', 'souvenirs in Mexico', DEC, true, 'sapphire 1x', 'sapphire 1x'],
   ['International dinner, even in the 5% quarter', 'dinner in Mexico', DEC, true, 'sapphire 3x', 'sapphire 3x'],
   ['Netflix', 'Netflix', DEC, true, 'sapphire 3x', 'sapphire 3x'],
-  ['Walgreens drugstore', 'Walgreens', FEB, false, 'flex 3%', 'sapphire 1x'],
-  ['American Red Cross (named in the quarter)', 'American Red Cross', DEC, true, 'flex 5%', 'sapphire 1x'],
+  ['Walgreens drugstore', 'Walgreens', FEB, false, 'flex 3x', 'sapphire 1x'],
+  ['American Red Cross (named in the quarter)', 'American Red Cross', DEC, true, 'flex 5x', 'sapphire 1x'],
   ['Costco does not take Mastercard', 'Costco', FEB, false, 'sapphire 1x', 'sapphire 1x'],
 ];
 describe('Bonus Mode OFF', () => { for (const [n, text, date, quarter, want] of cases) test(n, () => is(pickFor(text, setup({ quarter }), date), want)); });
 describe('Bonus Mode ON', () => {
   for (const [n, text, date, quarter, , want] of cases) test(n, () => is(pickFor(text, setup({ quarter, bonus: true }), date), want));
-  test('Shows what you would normally use', () => is(E.ask('Harmons', setup({ bonus: true }), { date: DEC }).places[0].rec.normally, "Normally: Flex 5%. You're choosing the bonus."));
+  test('Shows what you would normally use', () => is(E.ask('Harmons', setup({ bonus: true }), { date: DEC }).places[0].rec.normally, "Normally: Flex 5x points. You're choosing the bonus."));
 });
 
 describe('Flex 5% quarter and cap', () => {
   const full = [buy({ date: NOV, amount: 1500, merchant: 'Harmons', type: 'grocery' })];
   test('Harmons after the $1,500 cap', () => is(pickFor('Harmons', setup({ purchases: full })), 'cuvisa 3x'));
   test('Harmons after the cap, promo over: Flex is not picked', () => { const s = setup({ purchases: full }); s.cards.find(c => c.id === 'cuvisa').promos = []; return is(pickFor('Harmons', s), 'sapphire 1x'); });
-  test('Says the cap is reached', () => is(E.ask('Harmons', setup({ purchases: full }), { date: DEC }).places[0].rec.notes, ['Flex 5% cap reached.']));
+  test('Says the cap is reached', () => is(E.ask('Harmons', setup({ purchases: full }), { date: DEC }).places[0].rec.notes, ['Flex 5x cap reached.']));
   test('Dining after the cap is a 3x tie: Sapphire', () => is(pickFor('Cafe Rio', setup({ purchases: full })), 'sapphire 3x'));
   test('Not activated means no 5%', () => { const s = setup(); s.quarters[0].activated = false; return is(pickFor('Cafe Rio', s), 'sapphire 3x'); });
   test('Other cards and Walmart do not use the cap', () => { const s = setup({ purchases: [buy({ amount: 200, merchant: 'Harmons', type: 'grocery', card: 'sapphire' }), buy({ amount: 200, merchant: 'Walmart', type: 'bigbox' }), buy({ amount: 40, merchant: 'Harmons', type: 'grocery' })] }); return is(E.capUsed(s, s.cards[1], s.quarters[0]), 40); });
   test('A purchase that crosses the cap earns 5% only on the first part', () => { const s = setup({ purchases: [buy({ date: NOV, amount: 1450, merchant: 'Harmons', type: 'grocery' })] }); const r = E.recommend({ type: 'grocery', date: DEC, amount: 100 }, s).ranked.find(x => x.card.id === 'flex'); return is(r.x, 3); });
-  test('Banner when the new quarter is empty', () => is(E.quarterNotice(setup(), '2027-01-02'), "Enter this quarter's Flex 5% categories."));
+  test('Banner when the new quarter is empty', () => is(E.quarterNotice(setup(), '2027-01-02'), "Enter this quarter's Flex 5x categories."));
   test('No banner when the quarter is set', () => is(E.quarterNotice(setup(), DEC), null));
   test('Debit is never recommended', () => is(E.recommend({ type: 'other', date: DEC }, setup()).ranked.some(r => r.card.id === 'debit'), false));
   test('Promo ends after Jan 3, 2027', () => is([pickFor('Walmart', setup(), '2027-01-03'), pickFor('Walmart', setup(), '2027-01-04')], ['cuvisa 3x', 'sapphire 1x']));
@@ -90,6 +90,30 @@ describe('"I want to buy…"', () => {
   test('Unknown things ask for a category', () => is(E.ask('zzqx', setup()).known, false));
   test('Amazon gift card tip in a grocery quarter', () => is(E.tipsFor({ type: 'online', merchant: 'Amazon', date: DEC }, setup()).length, 1));
   test('No Amazon tip in Bonus Mode', () => is(E.tipsFor({ type: 'online', merchant: 'Amazon', date: DEC }, setup({ bonus: true })).length, 0));
+});
+
+describe('Rewards are shown as points', () => {
+  const gold = () => { const s = setup({ quarter: false }), c = s.cards.find(x => x.id === 'cuvisa'); Object.assign(c, { short: 'Visa Gold', promos: [] }); s.programs.find(p => p.id === 'cu').name = 'E1CU points'; return s; };
+  const top = (text, s = gold(), date = FEB) => E.ask(text, s, { date }).places[0].rec;
+  const said = (rec, r = rec.best) => [E.cardLine(r), E.amountLine(r, rec.ctx.amount)];
+  test('Sapphire on $100 of Chase Travel = 500 points', () => is(said(top('Chase Travel $100')), ['Sapphire: 5x points', '$100 → 500 points']));
+  test('Sapphire on $40 of gas = 120 points', () => is(said(top('gas $40')), ['Sapphire: 3x points', '$40 → 120 points']));
+  test('Visa Gold on $50 = 50 points', () => { const s = gold(), ctx = { type: 'other', date: FEB, amount: 50 }, r = E.scoreCard(s.cards.find(c => c.id === 'cuvisa'), ctx, s); return is([E.cardLine(r), E.amountLine(r, 50)], ['Visa Gold: 1x points', '$50 → 50 points']); });
+  test('The next card is shown the same way', () => { const r = top('Chase Travel $100', (() => { const s = gold(); s.cards.find(c => c.id === 'flex').rates = []; return s; })()); return is([E.shortLine(r.runnerUp, 100), E.shortLine(r.runnerUp, 0)], ['Flex: 1x → 100 points', 'Flex: 1x points']); });
+  test('A rotating category names its quarter', () => { const s = gold(); s.quarters = [{ ...Q4, start: '2027-01-01', end: '2027-03-31' }]; const b = top('Harmons', s).best; return is([E.cardLine(b), E.shortLine(b, 100)], ['Flex: 5x points (Q1 category)', 'Flex: 5x → 500 points (Q1 category)']); });
+  test('No cents, percents or point values anywhere in an answer', () => { const all = cases.flatMap(([, text, date, quarter]) => [false, true].flatMap(bonus => E.ask(`${text} $100`, setup({ quarter, bonus }), { date }).places.flatMap(({ rec }) => [...rec.ranked.flatMap(r => [E.cardLine(r), E.amountLine(r, 100).replace('$100 →', ''), E.shortLine(r, 100)]), rec.normally || '', rec.further || '', ...rec.notes]))); return is([all.length > 100, all.filter(t => /[¢%$]/.test(t))], [true, []]); });
+  test('Ranking still uses what points are worth, and says so without numbers', () => { const s = gold(); s.cards = s.cards.filter(c => c.id !== 'flex'); s.cards.reverse(); const r = top('Walmart', s); return is([r.best.card.id, r.runnerUp.card.id, r.further], ['sapphire', 'cuvisa', 'Chase points go further than E1CU points.']); });
+  test('No such note when the winner simply earns more, or shares its points', () => is([top('gas').further, top('Walmart').further], [null, null]));
+  test('Bonus Mode mentions the welcome bonus until its deadline', () => { const s = gold(); s.bonusMode = true; const on = E.cardLine(top('gas', s).best); s.bonusBy = '2027-01-31'; return is([on, E.cardLine(top('gas', s).best)], ['Sapphire: 3x points + counts toward the 75,000-point bonus.', 'Sapphire: 3x points']); });
+  test('An amount runs past the 5x cap correctly', () => { const s = setup({ purchases: [buy({ date: NOV, amount: 1450, merchant: 'Harmons', type: 'grocery' })] }); return is(E.earned(top('Harmons $100', s, DEC).best, 100), '300 points'); });
+  test('Numbers in store names are not amounts', () => is(['Phillips 66', '7-Eleven'].map(t => top(t).ctx.amount), [0, 0]));
+});
+
+describe('Benefits, boosts and bonuses', () => {
+  test('The Benefits screen keeps its dollar amounts', () => is(BENEFITS.map(b => b.text), ['$100 hotel credit', '$120 Global Entry/TSA credit', '$10/month DoorDash', '$156 Apple TV', '$500 purchase protection']));
+  test('Hotel tips keep the $100 credit and mention Points Boost', () => { const t = E.tipsFor({ type: 'hotel', date: FEB }, setup()).join(' '); return is([/\$100 yearly hotel credit/.test(t), /Points worth up to 1\.5x on select Chase Travel hotels and flights/.test(t)], [true, true]); });
+  test('Welcome bonus, with and without a deadline', () => { const s = setup(), a = E.welcomeText(s); s.bonusBy = '2027-03-15'; return is([a, E.welcomeText(s)], ['75,000 bonus points after $5,000 spent', '75,000 bonus points after $5,000 spent by Mar 15, 2027']); });
+  test('Travel goals show what the points buy, others do not', () => { const w = (name, points, type) => E.travelWorth({ name, points, type }, setup()); return is([w('Bolivia', { have: 40000, need: 60000 }), w('Bolivia trip', { have: 0, need: 60000 }), w('Bolivia', null), w('Laptop', { have: 40000 }), w('Summer', { have: 1000 }, 'hotel')], ['40,000 points ≈ $600 in travel', '60,000 points ≈ $900 in travel', null, null, '1,000 points ≈ $15 in travel']); });
 });
 
 describe('Budget rings', () => {

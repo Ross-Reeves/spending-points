@@ -1,4 +1,5 @@
 import * as E from './engine.js';
+import { BOOST } from './data.js';
 import { app, actions } from './core.js';
 import { esc, num, usd, icons, ring, openSheet, toast, pickFile, shrinkPhoto, confirmSheet } from './ui.js';
 import { answerHtml, typeOptions } from './app.js';
@@ -24,12 +25,12 @@ actions.goal = ({ id }) => openSheet({
   title: S().goals.find(g => g.id === id).name, tall: true,
   body: () => {
     const s = S(), g = s.goals.find(x => x.id === id); if (!g) return '';
-    const st = E.goalStatus(g), bucket = s.buckets.find(b => b.id === g.bucket), p = g.points;
+    const st = E.goalStatus(g), bucket = s.buckets.find(b => b.id === g.bucket), p = g.points, worth = E.travelWorth(g, s);
     return `<div style="text-align:center;margin-bottom:16px">${ring({ level: 'saving', fill: st.fill }, face(g), 'lg')}<p class="pick-name num">${usd(st.saved)} of ${usd(g.target)}</p><p class="soft num">${need(st)}</p><p style="margin-top:6px">${badge(st.badge)}</p></div>
       ${g.done ? '' : `<div class="row-btns" style="margin-bottom:16px"><button class="btn" data-act="goalAdd" data-id="${esc(id)}">Add money</button>${st.left ? '' : `<button class="btn quiet" data-act="goalDone" data-id="${esc(id)}">Mark done</button>`}</div>`}
       <div class="list"><div class="item"><span class="grow">Target date</span><span class="soft">${g.date ? niceDate(g.date) : 'Not set yet'}</span></div><div class="item"><span class="grow">Bucket</span><span class="soft">${esc(bucket?.name || 'None')}</span></div>
         ${g.link ? `<a class="item" href="${esc(g.link)}" target="_blank" rel="noopener noreferrer">View product</a>` : ''}
-        ${p?.need ? `<div class="item"><span class="grow">${esc(p.label || 'Points')}<br><span class="small soft num">${(p.have || 0).toLocaleString()} of ${p.need.toLocaleString()} points${p.have >= p.need ? '' : `, ${(p.need - (p.have || 0)).toLocaleString()} to go`}</span></span>${p.have >= p.need ? '<span class="tag ok">Enough</span>' : ''}</div>` : ''}</div>
+        ${p?.need ? `<div class="item"><span class="grow">${esc(p.label || 'Points')}<br><span class="small soft num">${(p.have || 0).toLocaleString()} of ${p.need.toLocaleString()} points${p.have >= p.need ? '' : `, ${(p.need - (p.have || 0)).toLocaleString()} to go`}</span>${worth ? `<br><span class="small num">${esc(worth)}</span><br><span class="tiny soft">${esc(BOOST.text)}</span>` : ''}</span>${p.have >= p.need ? '<span class="tag ok">Enough</span>' : ''}</div>` : ''}</div>
       ${st.close && !g.done ? `<div class="section"><h3>Best card to buy this with</h3></div><div class="card">${answerHtml(E.goalBuy(g, s))}<p class="tip" style="margin-top:12px">💡 Check the price history and wait for a sale if you're not in a hurry.</p></div>` : ''}
       ${g.adds.length ? `<div class="section"><h3>Money added</h3></div><div class="list">${[...g.adds].sort((a, b) => b.date.localeCompare(a.date)).map(a => `<div class="item"><span class="grow">${niceDate(a.date)}</span><span class="num">${a.amount < 0 ? '−' : ''}${usd(a.amount)}</span><button class="icon-btn" style="margin-right:-12px" data-act="goalUndo" data-id="${esc(id)}" data-add="${esc(a.id)}" aria-label="Remove">✕</button></div>`).join('')}</div>` : ''}
       <button class="btn quiet" data-act="goalEdit" data-id="${esc(id)}">Edit goal</button>`;

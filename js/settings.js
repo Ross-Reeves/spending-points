@@ -3,6 +3,7 @@ import { app, actions } from './core.js';
 import { esc, num, usd, chev, openSheet, toast, importSheet, shareFiles, confirmSheet } from './ui.js';
 import { monthlySummary, businessCsv, backupJson, readAppFile, applySettings, monthName } from './exporter.js';
 import { readTextFile } from './importer.js';
+import { BENEFITS, BOOST } from './data.js';
 import { plastic, typeOptions, budgetOptions } from './app.js';
 
 const S = () => app.state;
@@ -17,7 +18,7 @@ actions.settings = () => openSheet({
   body: () => {
     const s = S();
     return `<div class="section" style="margin-top:0"><h3>Cards and points</h3></div><div class="list">${s.cards.map(c => `<button class="item" data-act="card" data-id="${esc(c.id)}">${plastic(c, true)}<span class="grow">${esc(c.name)}</span>${chev}</button>`).join('')}
-        ${row('card', 'Add a card')}${s.cards.some(c => c.rotating) ? row('quarters', 'Quarterly 5% categories', E.quarterNotice(s) ? 'Needs an update' : 'Up to date') : ''}${row('values', 'Point values')}</div>
+        ${row('card', 'Add a card')}${s.cards.some(c => c.rotating) ? row('quarters', 'Quarterly 5x categories', E.quarterNotice(s) ? 'Needs an update' : 'Up to date') : ''}${row('values', 'Point values')}${s.cards.some(c => c.id === 'sapphire') ? row('benefits', 'Sapphire benefits') : ''}</div>
       <div class="section"><h3>Budget and goals</h3></div><div class="list">${row('budgets', 'Budget categories', s.budgets.filter(b => !b.archived).length)}${row('buckets', 'Savings buckets', s.buckets.length)}${row('rules', 'Stores and keywords')}</div>
       <div class="section"><h3>Exports</h3></div><div class="list">${row('exportMonth', 'Monthly summary')}${row('exportBusiness', 'Business purchases for taxes')}</div>
       <div class="section"><h3>Your data</h3></div><div class="list">${row('backup', 'Save a backup', s.lastBackup ? `Last: ${s.lastBackup}` : 'Never')}${row('importFile', 'Import settings or a backup')}${row('clearPurchases', 'Clear purchases')}</div>
@@ -27,6 +28,16 @@ actions.settings = () => openSheet({
   onInput: (k, d) => { S().nearby = d.nearby; app.commit(); },
 });
 
+/* ---------- Sapphire benefits ---------- */
+actions.benefits = () => openSheet({
+  title: 'Sapphire benefits', tall: true, draft: { by: S().bonusBy || '' },
+  body: d => `<div class="list">${BENEFITS.map(b => `<div class="item"><span class="grow">${esc(b.text)}${b.note ? `<br><span class="small soft">${esc(b.note)}</span>` : ''}</span></div>`).join('')}</div>
+    <div class="section"><h3>Points Boost</h3></div><p class="card">${esc(BOOST.text)}</p>
+    <div class="section"><h3>Welcome bonus</h3></div><p class="card">${esc(E.welcomeText(S()))}</p>
+    <div class="list">${field('by', 'Spend it by', d.by, 'type="date"')}</div><p class="hint">Your deadline is in the Chase app. Check there for full terms on these benefits too.</p>`,
+  save: (d, sh) => { S().bonusBy = d.by || null; sh.close(); app.commit(); toast('Saved'); },
+});
+
 /* ---------- cards ---------- */
 // Opened from Settings, or from the import card picker with a bank type and a
 // function to run with the new card's id.
@@ -34,7 +45,7 @@ actions.card = ({ id, csv, onAdded }) => {
   const old = id && E.cardOf(S(), id);
   openSheet({
     title: old ? old.short : 'New card', tall: true,
-    draft: old ? structuredClone(old) : { name: '', short: '', color: '#3a6b5c', network: 'Visa', unit: 'x', program: 'chase', base: 1, foreignFee: null, csv: csv || 'bank', rates: [], promos: [] },
+    draft: old ? structuredClone(old) : { name: '', short: '', color: '#3a6b5c', network: 'Visa', program: 'chase', base: 1, foreignFee: null, csv: csv || 'bank', rates: [], promos: [] },
     body: (d, sh) => `${err(sh)}<div class="list">${field('name', 'Name', d.name, 'placeholder="Card name. No numbers."')}${field('short', 'Short name', d.short)}
         ${field('base', 'Points on everything', d.base, 'inputmode="decimal"')}
         <div class="item"><label for="s-prog">Points type</label><select id="s-prog" data-bind="program">${S().programs.map(p => option(p.id, p.name, d.program)).join('')}</select></div>
@@ -42,7 +53,7 @@ actions.card = ({ id, csv, onAdded }) => {
         <div class="item"><label for="s-net">Network</label><select id="s-net" data-bind="network">${['Visa', 'Mastercard', 'American Express', 'Discover'].map(n => option(n, n, d.network)).join('')}</select></div>
         <div class="item"><label for="s-csv">Bank file from</label><select id="s-csv" data-bind="csv">${option('chase', 'Chase', d.csv)}${option('bank', 'Another bank', d.csv)}</select></div>
         <label class="item"><span class="grow">Never recommend</span><input type="checkbox" class="sw" data-bind="never" ${d.never ? 'checked' : ''}></label></div>
-      <div class="section"><h3>Bonus rates</h3></div><div class="list">${d.rates.map((r, i) => `<div class="item" style="flex-wrap:wrap"><select style="text-align:left;text-align-last:left" data-bind="rates.${i}.type" aria-label="Store type">${typeOptions(r.type)}</select><input style="flex:0 0 52px" inputmode="decimal" data-bind="rates.${i}.x" aria-label="Points per dollar" value="${esc(r.x)}"><span class="soft">${esc(d.unit)}</span><button class="icon-btn over-text" style="margin-right:-12px" data-act="dropRate" data-n="${i}" aria-label="Remove">✕</button>${r.until ? `<span class="small soft" style="width:100%;display:flex;align-items:center">Until <input type="date" data-bind="rates.${i}.until" aria-label="Ends" value="${esc(r.until)}" style="border:0;background:none;margin-left:auto;min-height:36px"></span>` : ''}</div>`).join('')}<button class="item" style="color:var(--blue)" data-act="addRate">Add a rate</button></div>
+      <div class="section"><h3>Bonus rates</h3></div><div class="list">${d.rates.map((r, i) => `<div class="item" style="flex-wrap:wrap"><select style="text-align:left;text-align-last:left" data-bind="rates.${i}.type" aria-label="Store type">${typeOptions(r.type)}</select><input style="flex:0 0 52px" inputmode="decimal" data-bind="rates.${i}.x" aria-label="Points per dollar" value="${esc(r.x)}"><span class="soft">x</span><button class="icon-btn over-text" style="margin-right:-12px" data-act="dropRate" data-n="${i}" aria-label="Remove">✕</button>${r.until ? `<span class="small soft" style="width:100%;display:flex;align-items:center">Until <input type="date" data-bind="rates.${i}.until" aria-label="Ends" value="${esc(r.until)}" style="border:0;background:none;margin-left:auto;min-height:36px"></span>` : ''}</div>`).join('')}<button class="item" style="color:var(--blue)" data-act="addRate">Add a rate</button></div>
       <div class="section"><h3>Promotions</h3></div>${d.promos.map((p, i) => `<div class="list"><div class="item"><label for="pn${i}">Name</label><input id="pn${i}" data-bind="promos.${i}.name" value="${esc(p.name)}"></div><div class="item"><label for="px${i}">Extra points per $1</label><input id="px${i}" inputmode="decimal" data-bind="promos.${i}.extra" value="${esc(p.extra)}"></div><div class="item"><label for="ps${i}">Starts</label><input id="ps${i}" type="date" data-bind="promos.${i}.start" value="${esc(p.start)}"></div><div class="item"><label for="pe${i}">Ends</label><input id="pe${i}" type="date" data-bind="promos.${i}.end" value="${esc(p.end)}"></div><button class="item over-text" data-act="dropPromo" data-n="${i}">Remove promotion</button></div>`).join('')}
       <button class="btn quiet" data-act="addPromo" style="margin-bottom:16px">Add a promotion</button>
       ${old ? '<button class="btn danger card" data-act="dropCard">Delete card</button>' : ''}`,
@@ -89,7 +100,7 @@ actions.quarters = () => {
   const now = E.quarterDates(E.today()), next = E.quarterDates(E.isoDate(new Date(E.toDate(now.end).getTime() + 2 * 86400000)));
   const get = q => ({ ...(s.quarters.find(x => x.start <= q.end && x.end >= q.start) || { id: E.uid(), start: q.start, end: q.end, text: '', activated: false }), label: q.label });
   openSheet({
-    title: `${card.short} ${card.rotating.x}% categories`, tall: true, draft: { list: [get(now), get(next)] },
+    title: `${card.short} ${card.rotating.x}x categories`, tall: true, draft: { list: [get(now), get(next)] },
     body: (d, sh) => `${err(sh)}${d.list.map((q, i) => `<div class="section" ${i ? '' : 'style="margin-top:0"'}><h2>${q.label}</h2><span class="small soft">${i ? 'Next' : 'Now'}</span></div>
       <div class="list"><div class="item"><textarea data-bind="list.${i}.text" aria-label="Categories for ${q.label}" placeholder="Type or paste, separated by commas">${esc(q.text)}</textarea></div>
         <label class="item"><span class="grow">Activated</span><input type="checkbox" class="sw" data-bind="list.${i}.activated" ${q.activated ? 'checked' : ''}></label>
